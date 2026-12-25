@@ -10,7 +10,7 @@ info:
 
     要加到 stock_manager 的三个接口。现有接口不变，错误格式沿用现有的。
 servers:
-- url: http://localhost:8001
+- url: http://localhost:8000
   description: Local stock_manager / 本机的 stock_manager
 security:
 - session: []
@@ -113,7 +113,7 @@ paths:
       operationId: createConfirmation
       summary: Confirm the password for one action / 为一个操作确认密码
       description: |
-        Called by the app. Returns a signed JWT (HS256) that Pet Manager accepts for this action only, for 5 minutes. Claims: `iss` = `stock_manager`, `aud` = `pet_manager`, `sub` = account id as a string, `action`, `space_id`, `member_id`, `iat`, `exp`. stock_manager does not check the space or the member; Pet Manager compares every claim with the request.
+        Called by the app. Returns a signed JWT (HS256) that Pet Manager accepts for this action only, for 5 minutes. Claims: `iss` = `stock_manager`, `aud` = `pet_manager`, `sub` = account id as a string, `action`, `space_id`, `member_id`, `iat`, `exp`. stock_manager does not check the space or the member. Pet Manager compares every claim with the request.
 
         由 app 调用。返回签名的 JWT（HS256），Pet Manager 只在 5 分钟内、只为这一个操作接受。内容：`iss` = `stock_manager`、`aud` = `pet_manager`、`sub` = 字符串形式的账号编号、`action`、`space_id`、`member_id`、`iat`、`exp`。stock_manager 不检查空间和成员，由 Pet Manager 把每一项和请求对照。
       requestBody:
@@ -213,9 +213,9 @@ paths:
                     detail: Not Found
         '422':
           description: |
-            Wrong password; A field is missing or invalid.
+            Wrong password. A field is missing or invalid.
 
-            密码不对；字段缺少或不合规。
+            密码不对。字段缺少或不合规。
           content:
             application/json:
               schema:

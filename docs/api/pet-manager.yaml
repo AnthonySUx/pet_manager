@@ -10,7 +10,7 @@ info:
 
     M0 的接口约定，先读同目录的 README。时间都是带 `Z` 的 UTC。返回里有不认识的字段时，app 忽略即可。
 servers:
-- url: http://localhost:8000
+- url: http://localhost:8001
   description: Local development / 本机开发
 security:
 - session: []
@@ -63,7 +63,7 @@ paths:
       description: |
         The personal space comes first. It is created on the first signed-in request.
 
-        个人空间排在最前面；第一次带登录令牌请求时自动建好。
+        个人空间排在最前面。第一次带登录令牌请求时自动建好。
       responses:
         '200':
           description: |
@@ -165,9 +165,9 @@ paths:
                     detail: Already applied, refresh to see the result
         '422':
           description: |
-            A field is missing or invalid; The key is not a lowercase UUID; The key was used for a different request.
+            A field is missing or invalid. The key is not a lowercase UUID. The key was used for a different request.
 
-            字段缺少或不合规；键不是小写的 UUID；这个键已经用在别的请求上。
+            字段缺少或不合规。键不是小写的 UUID。这个键已经用在别的请求上。
           content:
             application/json:
               schema:
@@ -285,9 +285,9 @@ paths:
                     detail: Already applied, refresh to see the result
         '422':
           description: |
-            A field is missing or invalid; The key is not a lowercase UUID; The key was used for a different request.
+            A field is missing or invalid. The key is not a lowercase UUID. The key was used for a different request.
 
-            字段缺少或不合规；键不是小写的 UUID；这个键已经用在别的请求上。
+            字段缺少或不合规。键不是小写的 UUID。这个键已经用在别的请求上。
           content:
             application/json:
               schema:
@@ -450,9 +450,9 @@ paths:
                     detail: Already applied, refresh to see the result
         '422':
           description: |
-            A field is missing or invalid; The key is not a lowercase UUID; The key was used for a different request.
+            A field is missing or invalid. The key is not a lowercase UUID. The key was used for a different request.
 
-            字段缺少或不合规；键不是小写的 UUID；这个键已经用在别的请求上。
+            字段缺少或不合规。键不是小写的 UUID。这个键已经用在别的请求上。
           content:
             application/json:
               schema:
@@ -528,9 +528,9 @@ paths:
           $ref: '#/components/responses/SessionInvalid'
         '409':
           description: |
-            You are already in this household. The code stays unused; The write already went through but its result is unavailable. Refresh.
+            You are already in this household. The code stays unused. The write already went through but its result is unavailable. Refresh.
 
-            你已经在这个家庭里，邀请码不会被用掉；写入已经成功，但拿不到当时的结果，刷新即可。
+            你已经在这个家庭里，邀请码不会被用掉。写入已经成功，但拿不到当时的结果，刷新即可。
           content:
             application/json:
               schema:
@@ -548,9 +548,9 @@ paths:
                     detail: Already applied, refresh to see the result
         '422':
           description: |
-            The code is wrong, expired, withdrawn or used; A field is missing or invalid; The key is not a lowercase UUID; The key was used for a different request.
+            The code is wrong, expired, withdrawn or used. A field is missing or invalid. The key is not a lowercase UUID. The key was used for a different request.
 
-            邀请码不对、过期、已撤回或已用过；字段缺少或不合规；键不是小写的 UUID；这个键已经用在别的请求上。
+            邀请码不对、过期、已撤回或已用过。字段缺少或不合规。键不是小写的 UUID。这个键已经用在别的请求上。
           content:
             application/json:
               schema:
@@ -647,9 +647,9 @@ paths:
                     detail: Space not found
         '409':
           description: |
-            Not possible in a personal space; You are the last member. Ask again, then send `delete_household: true`; The write already went through but its result is unavailable. Refresh.
+            Not possible in a personal space. You are the last member. Ask again, then send `delete_household: true`. The write already went through but its result is unavailable. Refresh.
 
-            个人空间不能这样做；你是最后一个人。再问一次，然后带上 `delete_household: true`；写入已经成功，但拿不到当时的结果，刷新即可。
+            个人空间不能这样做。你是最后一个人。再问一次，然后带上 `delete_household: true`。写入已经成功，但拿不到当时的结果，刷新即可。
           content:
             application/json:
               schema:
@@ -672,9 +672,9 @@ paths:
                     detail: Already applied, refresh to see the result
         '422':
           description: |
-            A field is missing or invalid; The key is not a lowercase UUID; The key was used for a different request.
+            A field is missing or invalid. The key is not a lowercase UUID. The key was used for a different request.
 
-            字段缺少或不合规；键不是小写的 UUID；这个键已经用在别的请求上。
+            字段缺少或不合规。键不是小写的 UUID。这个键已经用在别的请求上。
           content:
             application/json:
               schema:
@@ -755,9 +755,9 @@ paths:
           $ref: '#/components/responses/SessionInvalid'
         '403':
           description: |
-            You are not allowed to remove members, or this is yourself; The confirmation expired or was issued for something else. Ask for the password again.
+            You are not allowed to remove members, or this is yourself. The confirmation expired or was issued for something else. Ask for the password again.
 
-            你没有移除权限，或移除的是自己；凭证过期，或不是为这个操作签发的。请重新输入密码。
+            你没有移除权限，或移除的是自己。凭证过期，或不是为这个操作签发的。请重新输入密码。
           content:
             application/json:
               schema:
@@ -775,9 +775,9 @@ paths:
                     detail: Invalid or expired confirmation
         '404':
           description: |
-            The space does not exist or you are not a member; This person is no longer a member.
+            The space does not exist or you are not a member. This person is no longer a member.
 
-            空间不存在，或你不是成员；对方已经不是成员。
+            空间不存在，或你不是成员。对方已经不是成员。
           content:
             application/json:
               schema:
@@ -795,9 +795,9 @@ paths:
                     detail: Member not found
         '409':
           description: |
-            Not possible in a personal space; The write already went through but its result is unavailable. Refresh.
+            Not possible in a personal space. The write already went through but its result is unavailable. Refresh.
 
-            个人空间不能这样做；写入已经成功，但拿不到当时的结果，刷新即可。
+            个人空间不能这样做。写入已经成功，但拿不到当时的结果，刷新即可。
           content:
             application/json:
               schema:
@@ -815,9 +815,9 @@ paths:
                     detail: Already applied, refresh to see the result
         '422':
           description: |
-            The key is not a lowercase UUID; The key was used for a different request.
+            The key is not a lowercase UUID. The key was used for a different request.
 
-            键不是小写的 UUID；这个键已经用在别的请求上。
+            键不是小写的 UUID。这个键已经用在别的请求上。
           content:
             application/json:
               schema:
@@ -1098,9 +1098,9 @@ paths:
                     detail: Space not found
         '409':
           description: |
-            Not possible in a personal space; This space was not imported, or you are no longer in the stock_manager household. Use a code instead.
+            Not possible in a personal space. This space was not imported, or you are no longer in the stock_manager household. Use a code instead.
 
-            个人空间不能这样做；这个空间不是导入的，或你已不在 stock_manager 的那个家庭里。改用邀请码。
+            个人空间不能这样做。这个空间不是导入的，或你已不在 stock_manager 的那个家庭里。改用邀请码。
           content:
             application/json:
               schema:
@@ -1118,9 +1118,9 @@ paths:
                     detail: No stock_manager household to invite from
         '422':
           description: |
-            Some accounts are not candidates. None were invited; A field is missing or invalid.
+            Some accounts are not candidates. None were invited. A field is missing or invalid.
 
-            有账号不在可邀请名单里，一个都没有发出；字段缺少或不合规。
+            有账号不在可邀请名单里，一个都没有发出。字段缺少或不合规。
           content:
             application/json:
               schema:
@@ -1189,9 +1189,9 @@ paths:
           $ref: '#/components/responses/SessionInvalid'
         '404':
           description: |
-            The space does not exist or you are not a member; The invitation was withdrawn, already answered or never existed.
+            The space does not exist or you are not a member. The invitation was withdrawn, already answered or never existed.
 
-            空间不存在，或你不是成员；邀请已撤回、已处理或不存在。
+            空间不存在，或你不是成员。邀请已撤回、已处理或不存在。
           content:
             application/json:
               schema:
@@ -1224,9 +1224,9 @@ paths:
                     detail: Already applied, refresh to see the result
         '422':
           description: |
-            The key is not a lowercase UUID; The key was used for a different request.
+            The key is not a lowercase UUID. The key was used for a different request.
 
-            键不是小写的 UUID；这个键已经用在别的请求上。
+            键不是小写的 UUID。这个键已经用在别的请求上。
           content:
             application/json:
               schema:
@@ -1351,9 +1351,9 @@ paths:
                     detail: Already applied, refresh to see the result
         '422':
           description: |
-            The key is not a lowercase UUID; The key was used for a different request.
+            The key is not a lowercase UUID. The key was used for a different request.
 
-            键不是小写的 UUID；这个键已经用在别的请求上。
+            键不是小写的 UUID。这个键已经用在别的请求上。
           content:
             application/json:
               schema:
@@ -1434,9 +1434,9 @@ paths:
                     detail: Already applied, refresh to see the result
         '422':
           description: |
-            The key is not a lowercase UUID; The key was used for a different request.
+            The key is not a lowercase UUID. The key was used for a different request.
 
-            键不是小写的 UUID；这个键已经用在别的请求上。
+            键不是小写的 UUID。这个键已经用在别的请求上。
           content:
             application/json:
               schema:
@@ -1612,9 +1612,9 @@ paths:
                     detail: Only the member can edit their name and color
         '404':
           description: |
-            The space does not exist or you are not a member; No such member.
+            The space does not exist or you are not a member. No such member.
 
-            空间不存在，或你不是成员；没有这个成员。
+            空间不存在，或你不是成员。没有这个成员。
           content:
             application/json:
               schema:
@@ -1647,9 +1647,9 @@ paths:
                     detail: Already applied, refresh to see the result
         '422':
           description: |
-            `X-Space-Id` is missing; Someone in this space has this name; A field is missing or invalid; The key is not a lowercase UUID; The key was used for a different request.
+            `X-Space-Id` is missing. Someone in this space has this name. A field is missing or invalid. The key is not a lowercase UUID. The key was used for a different request.
 
-            没有带 `X-Space-Id`；这个空间里已经有人用这个名字；字段缺少或不合规；键不是小写的 UUID；这个键已经用在别的请求上。
+            没有带 `X-Space-Id`。这个空间里已经有人用这个名字。字段缺少或不合规。键不是小写的 UUID。这个键已经用在别的请求上。
           content:
             application/json:
               schema:
@@ -1839,9 +1839,9 @@ paths:
                     detail: Already applied, refresh to see the result
         '422':
           description: |
-            `X-Space-Id` is missing; Not an IANA time zone; A field is missing or invalid; The key is not a lowercase UUID; The key was used for a different request.
+            `X-Space-Id` is missing. Not an IANA time zone. A field is missing or invalid. The key is not a lowercase UUID. The key was used for a different request.
 
-            没有带 `X-Space-Id`；不是有效的 IANA 时区；字段缺少或不合规；键不是小写的 UUID；这个键已经用在别的请求上。
+            没有带 `X-Space-Id`。不是有效的 IANA 时区。字段缺少或不合规。键不是小写的 UUID。这个键已经用在别的请求上。
           content:
             application/json:
               schema:
@@ -1956,9 +1956,9 @@ paths:
                     detail: Space not found
         '422':
           description: |
-            `X-Space-Id` is missing; Bad cursor. Start again without one.
+            `X-Space-Id` is missing. Bad cursor. Start again without one.
 
-            没有带 `X-Space-Id`；cursor 无效，不带它重新读取。
+            没有带 `X-Space-Id`。cursor 无效，不带它重新读取。
           content:
             application/json:
               schema:
@@ -2087,9 +2087,9 @@ paths:
           $ref: '#/components/responses/SessionInvalid'
         '404':
           description: |
-            The space does not exist or you are not a member; Already restored, removed for good, or unknown.
+            The space does not exist or you are not a member. Already restored, removed for good, or unknown.
 
-            空间不存在，或你不是成员；已恢复、已彻底删除，或不存在。
+            空间不存在，或你不是成员。已恢复、已彻底删除，或不存在。
           content:
             application/json:
               schema:
@@ -2122,9 +2122,9 @@ paths:
                     detail: Already applied, refresh to see the result
         '422':
           description: |
-            `X-Space-Id` is missing; The key is not a lowercase UUID; The key was used for a different request.
+            `X-Space-Id` is missing. The key is not a lowercase UUID. The key was used for a different request.
 
-            没有带 `X-Space-Id`；键不是小写的 UUID；这个键已经用在别的请求上。
+            没有带 `X-Space-Id`。键不是小写的 UUID。这个键已经用在别的请求上。
           content:
             application/json:
               schema:
@@ -2312,7 +2312,7 @@ components:
           description: |
             `available`: can be opened. `joined`: you are already in it. `invited`: an invitation is waiting for you. `opened`: someone else opened it, ask them for an invitation.
 
-            `available` 可以开启；`joined` 你已经在里面；`invited` 有邀请等你处理；`opened` 别人已经开启，请对方邀请你。
+            `available` 可以开启。`joined` 你已经在里面。`invited` 有邀请等你处理。`opened` 别人已经开启，请对方邀请你。
         space_id:
           type:
           - integer
@@ -2336,7 +2336,7 @@ components:
           description: |
             Set when `invited` or `opened`. The name of the person who opened it, or of whoever took over after they left.
 
-            `invited` 和 `opened` 时有值：开启的人的名字；对方已退出时，是接手的人。
+            `invited` 和 `opened` 时有值：开启的人的名字。对方已退出时，是接手的人。
       required:
       - source_space_id
       - name
@@ -2362,7 +2362,7 @@ components:
           description: |
             `opened`: opened now. `joined`: you were already in it. `already_opened`: someone else opened it first. `not_found`: not one of your shared households.
 
-            `opened` 这次开启成功；`joined` 你本来就在里面；`already_opened` 别人先开启了；`not_found` 不是你加入的家庭。
+            `opened` 这次开启成功。`joined` 你本来就在里面。`already_opened` 别人先开启了。`not_found` 不是你加入的家庭。
         space:
           oneOf:
           - $ref: '#/components/schemas/Space'
@@ -2801,7 +2801,7 @@ components:
           description: |
             In M0: `space.create`, `space.import`, `space.rename`, `space.invite_create`, `space.invite_cancel`, `space.join`, `space.leave`, `space.remove`, `member.update`, `settings.update`, `trash.restore`. More are added later, so the app must accept unknown values.
 
-            M0 有上面列出的这些；以后会增加，app 遇到不认识的值不能报错。
+            M0 有上面列出的这些。以后会增加，app 遇到不认识的值不能报错。
         entity_type:
           type: string
         entity_id:
@@ -2833,7 +2833,7 @@ components:
           description: |
             Pass it as `cursor` to get older entries. Null on the last page.
 
-            作为 `cursor` 传回来取更早的动态；最后一页是 null。
+            作为 `cursor` 传回来取更早的动态。最后一页是 null。
       required:
       - items
       - next_cursor
