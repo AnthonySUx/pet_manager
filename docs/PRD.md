@@ -1,446 +1,579 @@
-# 宠物照护 App PRD（stock\_manager 姊妹版）
+# Pet care app PRD (sister app of stock\_manager)
 
-最后更新：2026-12-23（第三版）
+English · [简体中文](PRD.zh-CN.md)
 
-## 概述与目标
+Last updated: 2026-12-25 (version 4)
 
-做一个独立的 iPhone app（暂名「宠物管家」），MVP 只服务猫：把一顿饭吃了什么、吃了多少、玩了什么、拉了什么、今天整体状态如何，以及粮、罐头（含冷冻的半罐）、零食、玩具、药的库存放在一处，全家共用。app 主动提醒该喂、该收碗、该记录，发现连续异常时提醒联系兽医，并按周、按月自动生成报告。
+## Overview and goals
 
-要解决的问题：
+A standalone iPhone app (working name "Pet Manager"). The MVP serves cats only. It keeps in one place, shared by the whole family, what a cat ate and how much, what it played with, what it left in the litter box and how it was doing that day, plus the stock of food, cans (including frozen halves), treats, toys and medicine. The app reminds people when to feed, pick up the bowl and record, tells them to contact a vet when something stays abnormal, and makes weekly and monthly reports automatically.
 
-- **吃得好不好说不清：**一顿饭常是主食加辅料（罐头 + 羊奶 + 冻干），按「一顿饭」记录，再用统计方法分清是主食好吃还是辅料起作用。
-- **爱吃的吃腻、不爱吃的被遗忘：**推荐下一顿吃什么、今天玩什么；最近吃过、玩过的先冷却，不爱的在合适时机再试。
-- **开了的罐头和冷冻的半罐管不住：**记录开罐、冷藏、冷冻的去向，喂饭时提示先吃冷冻的，同一个罐头不连着两顿。
-- **该记的忘了记：**喂饭、收碗、记录吃了多少、铲屎、每日 memo 都有主动提醒。
-- **异常发现得晚：**完全不吃、不排便、排尿困难等按兽医资料设定的界限立即提醒；精神、食欲、排泄、玩耍连续变差也提醒。
-- **看兽医拿不出数据：**就医时一键导出 PDF；平时每周、每月自动出报告，两者分开。
+Problems to solve:
 
-不做：诊断或治疗建议，药物剂量计算（只记录兽医开的量），商城，社交。
+- **Hard to say whether it ate well:** a meal is often a main food plus toppers (can + goat milk + freeze-dried food). Record by meal, then use statistics to tell whether the main food is good or the topper did the work.
+- **Favourites get boring and disliked food is forgotten:** suggest what to serve next and what to play with today. Things eaten or played with recently cool down first, and disliked ones are retried at a suitable time.
+- **Opened cans and frozen halves get out of hand:** record where each opened, chilled or frozen part went, suggest frozen ones first, and do not serve the same can twice in a row.
+- **Forgetting to record:** active reminders for feeding, pickup, how much was eaten, the litter box and the daily memo.
+- **Problems found late:** immediate alerts, with limits from veterinary sources, for not eating at all, no poop, difficulty urinating and so on. Also alerts when energy, appetite, litter box or play keep getting worse.
+- **No data to show the vet:** export a PDF in one tap for a visit. Weekly and monthly reports are automatic and separate.
 
-成功标准（MVP 在家试用 4 周）：
+Out of scope: diagnosis or treatment advice, dose calculation (only what the vet prescribed is recorded), a shop, social features.
 
-- 每天的饭、排泄、memo 至少 90% 有记录，靠提醒补上的算在内。
-- 打开的罐头没有一次超过保存期限还没吃完却没被提醒。
-- 每周报告能让你一眼看出这一周哪种饭、哪个玩具最受欢迎。
+Success criteria (MVP used at home for 4 weeks):
 
-## 已定的决定
+- At least 90% of daily meals, litter box events and memos are recorded, including those added after a reminder.
+- No opened can ever passes its storage limit unfinished without a reminder.
+- The weekly report shows at a glance which food and which toy were most popular that week.
 
-| 事项 | 决定 | 对 PRD 的影响 |
+## Decisions made
+
+| Item | Decision | Effect on the PRD |
 | --- | --- | --- |
-| 仓库 | 新开单独仓库，工程名 pet\_manager | 等你说可以了再建；共用代码从 stock\_manager 拷过去 |
-| 账号 | 和 stock\_manager 共用账号密码 | 新 app 用 stock\_manager 的账号登录；宠物家庭在新 app 里单独建 |
-| 物种 | MVP 只做猫 | 标准、阈值、计算只按猫写；数据结构保留 species 字段 |
-| 标准 | 只用行业标准或权威期刊，多方互证，写明出处 | 每个数值至少两个独立来源；找不到两个来源的标为「设计参数」，默认值可改 |
-| 分工 | 你做后端，搭档做 iOS | 后端包括 API、统计和推荐、报告和 PDF、提醒计划 |
-| 推送 | 暂时没有 Apple 开发者账号，办了你会告诉我 | 提醒全部用手机本机通知；数据照常通过服务器同步；补记类提醒全家的手机都响 |
-| 服务器 | 只有一台服务器 | stock\_manager 停机时宠物 app 也不能同步，记为已知限制；离线队列兜底 |
-| 新手引导 | 第一次用时把必要信息收齐 | 跳过的项目才用默认值，之后都能在设置里改 |
-| 喂饭计划 | 一天几顿、叫什么、几点都自定义；每顿可选固定时间或上一顿后几小时，可混用；可临时只改一次 | 时段标签挂在你命名的那一顿上，不挂在钟点上 |
-| 一天的分界 | 默认凌晨 4 点，可改 | 零食占比、memo、每日统计、补记提醒都按这个切换 |
-| 罐头不连吃 | 同一款罐头不连着两顿吃，不管是不是同一罐开出来的；优先于快到期 | 冷藏或冷冻放久了单独提醒尽快吃 |
-| 冷冻期限 | 默认 3 天，可调 | 设计参数 |
-| 默认时间 | 铲屎未记 21:00、memo 21:30、周报周日 21:00 | 都可改 |
-| 免打扰 | 默认关闭；打开后只推迟补记类提醒 | 开饭、喂药和紧急提示始终按时 |
-| 紧急提示 | 一发现就提示 | 见「提醒与健康提示」 |
-| 饮水 | 以换水为主：记换水、提醒换水 | 喝了多少选填，只算全家，不算到每只猫 |
-| 玩耍 | 一次可记多个玩具，每个各打投入度 | 投入度存在每个玩具上 |
-| 新增功能 | 呕吐和毛球、就诊记录、换粮过渡、抱猫称重、整盆换猫砂、导出 CSV、每月花费、罐头主要成分 | 见「功能需求」 |
-| PDF 语言 | 默认跟随 app 语言，PDF 预览页可直接切换 | — |
-| 名字和 logo | MVP 做完再定 | — |
+| Repository | A separate new repository, project name pet\_manager | Created; shared code is copied from stock\_manager |
+| Accounts | Same account and password as stock\_manager | The new app signs in with a stock\_manager account |
+| Households | Same design as stock\_manager: everyone has a personal space, plus the households they join. Households can be imported from stock\_manager or created new | Importing is only a convenience: names and members are read once, then each app stores its own. Removing members, leaving and deleting are not linked |
+| Species | Cats only in the MVP | Standards, thresholds and calculations are for cats only. The data keeps a species field. Outings are designed so dogs can be added later, but dog profiles are not open in the MVP |
+| Standards | Only industry standards or authoritative journals, cross-checked, with sources | Every value has at least two independent sources. Values without two sources are marked "design parameter" and their defaults can be changed |
+| Work split | Backend and iOS are built separately, with the API agreed first | The backend covers the API, statistics and suggestions, reports and PDFs, and the reminder plan |
+| Push | No paid Apple developer account for now | All reminders are local notifications. Data still syncs through the server. Catch-up reminders ring on every family member's phone |
+| Server | One server only | When stock\_manager is down the pet app cannot sync either. This is a known limitation, covered by the offline queue |
+| Onboarding | Collect the necessary information on first use | Defaults are only used for skipped items, and everything can be changed in Settings later |
+| Feeding plan | The number of meals, their names and times are all custom. Each meal can use a fixed time or a number of hours after the previous one, mixed freely, with one-time changes | Tags attach to the meal you named, not to a clock time |
+| Day boundary | 4 a.m. by default, adjustable | Treat share, memo, daily statistics and catch-up reminders all switch at this time |
+| No same can twice in a row | The same can product is not served at two meals in a row, whether or not it comes from the same can. This comes before "about to expire" | Chilled or frozen portions kept too long get their own reminder |
+| Freezer limit | 3 days by default, adjustable | Design parameter |
+| Default times | Litter box not recorded 21:00, memo 21:30 | Both can be changed |
+| Report time | Made at the day boundary (4 a.m. by default) after a week or month ends | Follows the boundary you set, so the whole period is covered. Later additions update the report, which says what changed |
+| Do Not Disturb | Off by default. When on, it only delays catch-up reminders | Feeding, medicine and urgent alerts are always on time |
+| Urgent alerts | Shown as soon as they are found | See "Reminders and health alerts" |
+| Water | Centred on water changes: record them and be reminded | The amount drunk is optional and only for the household, not per cat |
+| Play | Several toys can be recorded at once, each with its own engagement | Engagement is stored per toy |
+| Added features | Vomiting and hairballs, vet visits, food transitions, weighing while holding the cat, full litter changes, CSV export, monthly spending, main ingredients of cans | See "Functional requirements" |
+| New in version 4 | Automatic feeders, bowl weight, per-meal analysis, assisted water and food, health plan (extended from the medicine plan), outings, retiring toys | See F7, F10, F15, F20, F21 and "Which meal goes best" |
+| Automatic feeders | Every serving has some error, which cannot be fixed without our own hardware | Recorded at the fixed value you set, labelled "estimate", and explained during setup |
+| PDF language | Follows the app language by default, can be switched on the PDF preview page | — |
+| Name and logo | Decided after the MVP | — |
 
-## 使用场景
+## Use cases
 
-第一批用户是我们自己家：两个人轮流照顾猫，用 iPhone。之后面向养多只猫的家庭，以及猫有慢性病、需要长期喂药和定期复诊的主人。
+The first users are households where two people take turns caring for a cat, using iPhones. Later come households with several cats, and owners whose cats have chronic illnesses and need long-term medicine and regular vet visits.
 
-| 场景 | 现在的麻烦 | app 里怎么做 |
+| Situation | Trouble today | What the app does |
 | --- | --- | --- |
-| 午饭开饭 | 不知道该开哪个罐头，冰箱里有半罐、冷冻室有几份 | 提醒「12:00 开饭」，推荐列表把冷冻的排最前，上一顿吃过的罐头不出现，只列标了「午饭」的食物 |
-| 一顿饭吃了几样 | 罐头、羊奶、冻干一起给，事后说不清是哪个好吃 | 按「一顿饭」记录多个组成，各自给了多少、整顿剩多少，可拍照 |
-| 开了一罐吃不完 | 剩下的冷藏还是冷冻、哪天开的，记不清 | 开罐时选「这顿吃 40 g，冷藏 20 g，冷冻 2 份各 15 g」，冷藏的到期前提醒 |
-| 收碗 | 湿粮放太久不卫生，忘了收 | 放饭后到时间提醒「可以收碗了」，收碗时顺手记剩多少 |
-| 逗猫 | 总拿同一个逗猫棒，它渐渐没兴趣 | 「今天玩什么」推荐，最近玩过的先冷却；记录玩了多久、玩得怎样 |
-| 铲屎 | 拉了几次、形状怎样，过几天就忘 | 一键记便便和尿团，选粪便评分，可拍照；到晚上还没记就提醒 |
-| 睡前 | 今天整体状态没地方记 | 晚上提醒写当天 memo：精神、食欲、排泄、玩耍各打一档，加文字和照片 |
-| 周日晚上 | 一周情况没人总结 | 自动生成周报：吃得最好和最差的饭、最受欢迎的玩具、排泄和饮水趋势、异常提醒 |
-| 复诊 | 医生问「最近吃喝拉撒怎么样」答不上来 | 导出近 30 天的就医 PDF |
+| Lunch time | Not sure which can to open, with a half can in the fridge and a few portions in the freezer | Reminds "12:00 lunch", puts frozen portions first, leaves out the can from the previous meal, and lists only food tagged for lunch |
+| Several things in one meal | A can, goat milk and freeze-dried food together, and later no one can say which one was good | Records one meal with several components, how much of each was served and how much was left in total, with photos |
+| A can not finished | No memory of whether the rest is chilled or frozen, or when it was opened | On opening, choose "40 g this meal, 20 g in the fridge, 2 frozen portions of 15 g", with a reminder before the chilled part expires |
+| Picking up the bowl | Wet food left out too long is unhygienic, and pickup gets forgotten | Reminds "Time to pick up the bowl", and the leftover is recorded at the same time |
+| Playing | Always the same wand toy, and the cat loses interest | "What to play with today" cools down recent toys, and records how long and how well it went |
+| Cleaning the litter box | How many times and what it looked like is forgotten in days | Record poop and urine clumps in one tap, choose a fecal score, add photos, with a reminder in the evening if nothing is recorded |
+| Before bed | Nowhere to note how the day went | An evening reminder for the daily memo: energy, appetite, litter box and play each get a level, plus text and photos |
+| Monday morning | No one sums up last week | An automatic weekly report: best and worst food, most popular toy, litter box and water trends, abnormal alerts |
+| Vet follow-up | No answer to "how has it been eating, drinking and going to the toilet" | Export a vet PDF of the last 30 days |
 
-## 范围：MVP 与后续
+## Scope: MVP and later
 
-MVP 包含你提到的全部记录、提醒和推荐。暂时没有 Apple 开发者账号，所以提醒全部用手机本机通知；有账号后再加服务器推送。
+The MVP contains all the records, reminders and suggestions below. There is no Apple developer account yet, so all reminders are local notifications. Server push comes once there is an account.
 
-| 模块 | MVP（v0.1） | v0.2 及以后 |
+| Module | MVP (v0.1) | v0.2 and later |
 | --- | --- | --- |
-| 新手引导 | 猫、喂饭计划、常吃的食物、提醒给谁、memo 和铲屎检查时间 | — |
-| 猫档案与体重 | 多只猫、生日、绝育、体重曲线、抱猫称重 | 体况评分（BCS）、狗 |
-| 喂饭计划 | 每顿定时或间隔、可混用、临时调整一次 | — |
-| 一顿饭 | 多个组成（主食 + 辅料）、给出量、剩余量、收碗、照片、防重复喂 | 智能喂食器和智能碗导入 |
-| 自助碗 | 记添粮和每天称重，算实际吃了多少 | 智能碗导入 |
-| 罐头与冷冻 | 开罐分配、解冻、冷藏和冷冻放久提醒、冷冻优先 | — |
-| 零食与辅料 | 记录，非総合栄養食按热量占比提醒 | — |
-| 库存 | 粮、罐头、辅料、零食、猫砂、玩具、药；主要成分、総合栄養食标示、价格、保质期、购物清单 | 扫码录入 |
-| 换粮过渡 | 按天给新旧比例，可延长 | — |
-| 玩耍 | 一次多个玩具，各自投入度，照片 | 视频 |
-| 排泄 | 便便评分、尿团、异常勾选、照片 | 照片自动识别、智能猫砂盆导入 |
-| 呕吐与毛球 | 时间、类型、照片，与前后的饭关联 | 照片自动识别 |
-| 饮水与换水 | 换水记录和提醒；喝了多少选填，只算全家 | 智能水碗导入 |
-| 每日 memo | 精神 / 食欲 / 排泄 / 玩耍各一档 + 文字 + 照片 | — |
-| 偏好与推荐 | 手动标签 + 自动评分（考虑辅料、成分、趋势），数据不够时的处理，饭和玩具的推荐、冷却、再尝试 | — |
-| 用药 | 药品库存和保质期、用药计划、谁已喂、防重复 | 处方附件 |
-| 就诊记录 | 日期、诊断、开的药、复诊日和复诊提醒 | — |
-| 猫砂 | 整盆更换提醒、猫砂消耗 | — |
-| 提醒 | 手机本机通知 | 服务器推送（需要开发者账号）、Apple Watch |
-| 报告与导出 | 周报、月报、就医 PDF、每月花费、CSV 原始数据 | 直接发给医院 |
-| 照片 | 所有记录都可附照片 | — |
+| Onboarding | Cats, feeding plan, usual food, who gets reminders, memo and litter check times | — |
+| Cat profile and weight | Several cats, birthday, neutered or not, weight curve, weighing while holding the cat | Body condition score (BCS), dogs |
+| Feeding plan | Fixed time or interval per meal, mixed freely, one-time changes, extra meals at any time | — |
+| Meals | Several components (main food + toppers), amount served, leftover, pickup, photos, protection against feeding twice | Import from smart feeders and bowls |
+| Automatic feeders and free-feeding bowls | Feeders recorded at fixed grams per portion; free-feeding bowls record refills and daily weighing; leftover by bowl weight is optional | Import from smart feeders and bowls |
+| Cans and freezing | Splitting an opened can, thawing, reminders for portions chilled or frozen too long, frozen first | — |
+| Treats and toppers | Records, with reminders by calorie share for foods that are not 総合栄養食 (complete food) | — |
+| Stock | Food, cans, toppers, treats, litter, toys, medicine; main ingredients, complete food label, price, expiry date, shopping list | Barcode scanning |
+| Food transition | Old and new share by day, can be extended | — |
+| Play and toys | Several toys at once, engagement for each, photos; retiring toys, usage statistics, filter by brand | Video |
+| Litter box | Fecal score, urine clumps, abnormal signs, photos | Automatic photo recognition, smart litter box import |
+| Vomiting and hairballs | Time, type, photos, linked with the meal before it | Automatic photo recognition |
+| Water and water changes | Water change records and reminders; the amount drunk is optional and for the household only | Smart water bowl import |
+| Daily memo | One level each for energy / appetite / litter box / play + text + photos | — |
+| Preferences and suggestions | Manual tags + automatic ratings (considering toppers, ingredients and trends), which meal goes best, handling of too little data, suggestions, cooldown and retries for food and toys | — |
+| Assisted water and food | Recorded separately, not mixed with water changes and ordinary meals | — |
+| Health plan | Plans, records and reminders for medicine, eye drops, deworming, vaccines, checkups, teeth brushing, ear cleaning and baths; medicine stock and expiry, protection against double doses | Prescription attachments |
+| Outings | Time, duration, memo, optional distance, photos; poop and pee on the way sync to the litter box records | Dog profiles and standards, automatic route recording |
+| Vet visits | Date, diagnosis, prescribed medicine, follow-up date and reminder | — |
+| Litter | Full change reminders, litter use | — |
+| Reminders | Local notifications | Server push (needs a developer account), Apple Watch |
+| Reports and export | Weekly, monthly, vet PDF, monthly spending, raw CSV data | Send directly to the clinic |
+| Photos | Every record can have photos | — |
 
-MVP 不做：狗、硬件导入、AI 识别、Android、疫苗和驱虫日程。
+Not in the MVP: dog profiles and health standards, hardware import, AI recognition, Android.
 
-## 功能需求
+## Functional requirements
 
-每个功能一段用户故事加验收标准，可以直接拆成 issue。标了「设计参数」的数字没有找到两个独立权威来源，作为默认值放进设置，可改；有出处的数字见「标准与出处」。
+Each feature has a user story and acceptance criteria that can be turned into issues directly. Numbers marked "design parameter" have no two independent authoritative sources. They are defaults in Settings and can be changed. For numbers with sources, see "Standards and sources".
 
-### F0 家庭、多只猫、照片、离线
+### F0 Households, several cats, photos, offline
 
-作为家里的一员，我想和家人共用同一份记录，每条都看得出是谁记的，并且都能附照片。
+As a member of the family, I want to share one set of records with everyone, see who made each record, and be able to add photos to all of them.
 
-- 用 stock\_manager 的账号登录；在新 app 里建「宠物家庭」，邀请家人加入；一个家庭可以有多只猫。
-- 每条写入记录操作成员和时间，进入动态。猫去世或送养可「归档」：停止所有提醒，历史保留。
-- 所有记录（一顿饭、零食、玩耍、便便、尿团、呕吐、换水、memo、体重、用药、就诊、库存）都可以附 0–9 张照片；照片压缩到长边 2048 px 后上传，原图不上传。
-- 离线时写入先进本机队列，带幂等键，联网后按顺序补发；照片在后台续传，失败不影响文字记录。
-- 「一天」从家庭时区的凌晨 4:00 开始，可在设置里改成别的整点。零食占比、memo、每日统计、21:00 之类的补记提醒、周报月报的日期都按这个分界算，凌晨 2 点喂的夜宵算前一天。
+- Sign in with a stock\_manager account. The first sign-in creates a "personal space" only you can see. You can also join or create several households. A space can have several cats. Spaces are switched at the top of the screen.
 
-### F1 新手引导
+**Importing households from stock\_manager**
 
-作为第一次用的人，我想一开始就把家里的情况告诉 app，之后不用再到处找设置。
+- On first sign-in, list the households you belong to in stock\_manager. **Ask before opening any of them, never open one automatically.** You can tick one or more, skip importing and use only the personal space, or create a new household. Skipped ones can be imported later in Settings.
+- Opening one creates a household with the same name in the pet app. You are its creator, and only you may remove members.
+- Then ask whether to invite the other members of that household, who can be ticked. When they sign in to the pet app they see "Lin invited you to join" and choose to join or decline. No one is added automatically. There is no server push for now, so a text to forward is provided as well.
+- If another member has already opened this household, it is not created again. With an invitation you can join directly. Without one it says "Lin has already opened this, ask them to invite you". If two people open it at the same moment, only the first succeeds and the other sees the same message.
+- Only the household name and the members' names and colours are read, with no stock or recipes. **After that the two are completely separate**: renaming, removing members, leaving and deleting only affect the current app. Being removed from one does not affect the other.
+- If reading from stock\_manager fails, enter the personal space as usual and suggest importing later.
+- The rules for removing members, leaving and passing on permissions are the same as in stock\_manager: when the creator leaves, the right to remove members passes to whoever joined first. When the last person leaves, the household and its records are deleted. No one can be invited to a personal space, and it cannot be left.
+- Removing a member requires your own password, as in stock\_manager. The app gives the password directly to stock\_manager for checking. The pet backend only receives a confirmation that is valid for 5 minutes (see "How shared accounts work").
 
-- 顺序：登录 → 建或加入宠物家庭 → 添加猫（名字、性别、生日或大概年龄、是否绝育、体重）→ 喂饭方式（一天几顿、每顿叫什么、每顿按固定时间还是按上一顿后几小时）→ 常吃的食物（粮、罐头、辅料，各自的主要成分、是否完整营养、给哪几顿吃）→ 提醒发给谁 → memo 和铲屎检查的时间 → 允许通知。
-- 每一步都可以跳过；跳过的项目才用默认值，并在今天页留一条「还没设置喂饭计划」之类的待办。
-- 加入已有家庭的人跳过猫和喂饭的步骤，只设自己的提醒。
-- 引导里填的内容之后都能在设置里改。
+**Records**
 
-### F2 猫档案与体重
+- Every write records the member and time, and goes into the activity feed. A cat that has died or been rehomed can be archived: all reminders stop and the history stays.
+- Every record (meals, treats, play, poop, urine clumps, vomiting, water changes, assisted water and food, memo, weight, health plan, vet visits, outings, stock) can have 0–9 photos. Photos are reduced to 2048 px on the long side before upload. Originals are not uploaded.
+- Offline writes go into a local queue with an idempotency key and are sent in order once online. Photos continue uploading in the background, and a failure does not affect the text record.
+- Any photo can be starred. The star is shared by the whole family, and weekly and monthly reports use starred photos first.
+- A day starts at 4:00 a.m. household time and can be changed to another hour in Settings. Treat share, memo, daily statistics, catch-up reminders such as the one at 21:00, and report dates all use this boundary. A snack at 2 a.m. counts as the day before.
 
-- 档案：名字、品种、性别、生日或大概年龄、是否绝育、头像、常去医院、已知过敏和慢性病（自由文本）。
-- 体重按克存储；同一天可以记多次，曲线按天取最后一次。
-- 抱猫称重：先称人和猫，再称人，app 算差值；人的体重只在这次计算里用，不保存。
-- 录入明显不合理的值（比如 40 kg）要求二次确认，不直接拒绝。
+### F1 Onboarding
 
-### F3 库存
+As a first-time user, I want to tell the app about my home at the start, so I don't have to look for settings later.
 
-作为负责采购的人，我想知道每样东西还剩多少、还能用几天、什么时候过期。
+- Order: sign in → choose households (import from stock\_manager, accept an invitation, create new, or personal space only) → invite other members → add cats (name, sex, birthday or approximate age, neutered or not, weight) → feeding (how many meals a day, what each is called, fixed time or hours after the previous one) → usual food (dry food, cans, toppers, with main ingredients, whether it is complete food, and for which meals) → who gets reminders → memo and litter check times → allow notifications → explain which analyses need how long to collect data.
+- Every step can be skipped. Defaults are used only for skipped items, and the Today page keeps a to-do such as "Feeding plan not set".
+- People joining an existing household skip the cat and feeding steps and only set their own reminders.
+- Everything entered here can be changed later in Settings.
 
-- 种类：干粮、罐头 / 湿粮、辅料（羊奶、冻干、汤包等）、零食、猫砂、玩具、药、其他。一条库存 = 一个批次，沿用 stock\_manager 的 items 结构。
-- 食物额外字段：每单位净重（如 1 罐 = 70 g）、热量（kcal / 100 g，取包装上的代谢能）、含水量（%）、主要成分、是否完整营养、价格。
-- 主要成分：从常用列表多选（鸡、火鸡、鸭、牛、羊、猪、鹿、兔、金枪鱼、鲣鱼、三文鱼、白身鱼、虾、蟹、蛋、其他），按包装上排在前面的动物原料填，第一个是主成分。偏好分析按成分汇总，比如「爱吃鱼类，牛肉吃得少」。
-- 完整营养：包装上写「総合栄養食」或「complete and balanced」的标为完整营养；写「一般食」「副食」「栄養補完食」「おやつ」「間食」的，以及没写的，标为「其他」。辅料、零食默认是「其他」。「其他」类食物的热量计入零食上限（见 F8）。
-- 可吃时段标签打在食物或一类食物上，指向你命名的那一顿（如「罐头：午饭」），不指向钟点；两处都有时以单个食物为准。推荐和提醒只列这一顿可吃的。
-- 单位不做隐式换算（沿用 stock\_manager 的 quantity.py 规则）；只有填了每单位净重，按克记的喂食才能从按罐管理的库存里扣减，没填时只记录不扣，并提示补填。
-- 「还能用几天」= 当前数量 ÷ 最近 7 天日均消耗；数据不足 3 天时不显示。低于阈值或临期时进入今天页待办，可一键加入购物清单。
-- 多人同时改数量时沿用 expected\_quantity 校验，冲突返回 409。
+### F2 Cat profile and weight
 
-### F4 开罐、冷藏与冷冻
+- Profile: name, breed, sex, birthday or approximate age, neutered or not, picture, usual clinic, known allergies and chronic illnesses (free text).
+- Weight is stored in grams. Several entries a day are allowed, and the curve uses the last one of each day.
+- Weighing while holding the cat: weigh the person with the cat, then the person alone, and the app calculates the difference. The person's weight is used only for this calculation and not saved.
+- Clearly unreasonable values (such as 40 kg) need a second confirmation. They are not rejected outright.
 
-作为开罐的人，我想记下一罐分成了几份、各放在哪里，下顿饭时被提醒先吃哪份。
+### F3 Stock
 
-- 开一罐时选分配：这顿吃多少、冷藏多少、冷冻几份每份多少；合计不能超过净重，剩余差额记为「丢弃」。
-- 每一份是一个「分份」（portion），记来源罐（批次）、位置（冷藏 / 冷冻）、重量、放入时间。
-- 冷藏分份的期限按「开罐后冷藏 3 天」计算，到期后标「建议丢弃」，喂食时选它要二次确认。
-- 冷冻没有找到两个权威来源给出保存期限；默认 3 天，可以在设置里改（设计参数）。有来源指出冷冻会影响口感和质地，所以解冻后的分份在偏好统计里带「解冻」标记。
-- 解冻：把冷冻分份移到冷藏，按冷藏处理，期限用设计参数（默认 24 小时）。
-- 同一款罐头不连着两顿吃，不管是同一罐开出来的分份还是另开一罐。这条规则优先于「快到期先吃」：上一顿吃过的那一款不出现在这一顿的推荐里，手动选择时只提示，不拦截。
-- 放久了的提醒：冷冻或冷藏分份放到期限的一半以后，在开饭提醒和库存页提示「这份已经冷冻了 2 天，尽快吃掉」。
-- 赶不上的提醒：如果一份冷藏分份因为不连吃要等到下一个可吃的顿，而那时已经过期，开饭提醒里直接说「这份罐头最早下一顿才能吃，那时已过冷藏期限，要这顿吃掉还是丢掉？」，由你决定，app 不替你选。
+As the person who does the shopping, I want to know how much of everything is left, how many days it will last and when it expires.
 
-### F5 喂饭计划
+- Kinds: dry food, cans / wet food, toppers (goat milk, freeze-dried food, broth packs and so on), treats, litter, toys, medicine, other. One stock entry = one batch, using stock\_manager's items structure.
+- Extra fields for food: net weight per unit (e.g. 1 can = 70 g), calories (kcal / 100 g, the metabolizable energy on the package), moisture (%), main ingredients, whether it is complete food, price.
+- Main ingredients: several can be chosen from a common list (chicken, turkey, duck, beef, lamb, pork, venison, rabbit, tuna, bonito, salmon, white fish, shrimp, crab, egg, other). Only choose which ingredients it has. No order or percentage is needed. Preference analysis is summarized by ingredient, such as "Likes fish, eats less beef".
+- Complete food: packages saying 総合栄養食 or "complete and balanced" are marked complete. Those saying 一般食, 副食, 栄養補完食, おやつ or 間食, and those saying nothing, are marked "other". Toppers and treats are "other" by default. Calories of "other" foods count towards the treat limit (see F8).
+- Meal tags attach to a food or a kind of food and point to the meal you named (e.g. "Cans: lunch"), not to a clock time. When both exist, the single food wins. Suggestions and reminders only list what is allowed at this meal.
+- Units are never converted implicitly (following stock\_manager's quantity.py). Feeding recorded in grams can only be deducted from stock counted in cans if the net weight per unit is filled in. Otherwise it is recorded without deduction, and the app asks for the weight.
+- "Days left" is worked out by the system from actual records. You do not enter how much you normally serve. A range is given: "About 18 days, earliest 13, latest 24".
+- Records have to build up first: dry food and total cans get "about" after 7 days and a range after 21. A single can product, treats and toppers get both after 4 weeks. Before that the app says how much longer, such as "No forecast yet. 3 of 7 days recorded, about 4 more days at the current pace". Medicine follows the health plan and litter follows the change interval, so they work as soon as those are set.
+- When use of dry food or total cans clearly changes (one more cat, for example), the system notices by itself after about a week, uses only the records since the change, and writes "Being used faster than before".
+- For cans, the total days left come first, then each product. A single product cannot be predicted precisely because of rotation.
+- Time to buy: when the earliest run-out is within the delivery days (5 by default, adjustable per product, design parameter), it goes into today's to-dos with a suggested amount (based on "days to keep in stock", reduced if it cannot be used before expiry), and can be added to the shopping list in one tap. Items about to expire also go into the to-dos.
+- When meals were not recorded, write "4 meals not recorded, there may actually be less". Nothing is deducted automatically. When a stock count changes the quantity, the difference counts as use, or choose "thrown away" or "given away". For the algorithm, see A9 in [algorithms.md](algorithms.md).
+- When several people change a quantity at once, stock\_manager's expected\_quantity check applies, and a conflict returns 409.
 
-- 一天几顿、每顿叫什么（如早饭、午饭、晚饭、夜宵）、每顿怎么提醒，都由你在新手引导或设置里定，随时可改，改动从当天起生效，旧记录不受影响。
-- 每一顿单独选：按固定时间（如 8:00）或按上一顿放饭后几小时（如 6 小时）。同一天里可以混用，比如早饭固定 8:00，午饭按早饭后 5 小时。
-- 临时调整：开饭提醒和今天页上可以选「下一顿改成 N 小时后」，只对这一次有效，之后回到原计划。
-- 每一顿可设：默认食物类型、是否需要收碗、收碗时长（湿食默认 1 小时，干粮默认不收）。
-- 自动喂食器之类没在 app 里记的顿，可以一键补记「按计划喂了」；这样补记的顿吃了多少未知，处理见 F6。
+### F4 Opening cans, chilling and freezing
 
-### F6 一顿饭
+As the person who opens a can, I want to record how it was split and where each part is, and be reminded which to use first at the next meal.
 
-作为喂食的人，我想把一顿饭里的几样东西一起记，事后知道它吃了多少。
+- When opening a can, choose the split: how much for this meal, how much in the fridge, and how many frozen portions of what size. The total cannot exceed the net weight. The difference is recorded as "thrown away".
+- Each part is a "portion" with its source can (batch), place (fridge / freezer), weight and time stored.
+- The limit for chilled portions is "3 days in the fridge after opening". After that they are marked "better thrown away", and choosing one for a meal needs a second confirmation.
+- No two authoritative sources giving a storage time for freezing were found. The default is 3 days and can be changed in Settings (design parameter). One source says freezing affects taste and texture, so thawed portions carry a "thawed" mark in the preference statistics.
+- Thawing: move a frozen portion to the fridge and treat it as chilled, with a design parameter as its limit (24 hours by default).
+- The same can product is not served twice in a row, whether from the same opened can or a new one. This rule comes before "use what expires first": the product from the previous meal does not appear in this meal's suggestions. Choosing it by hand shows a note but is not blocked.
+- Kept-too-long reminder: once a frozen or chilled portion has passed half its limit, the feeding reminder and stock page say "This portion has been frozen for 2 days, use it soon".
+- Not-in-time reminder: if a chilled portion has to wait for the next allowed meal because of the no-repeat rule, and will have expired by then, the feeding reminder says directly "This can could be served at the next meal at the earliest, but will be past its fridge limit. Use it this meal or throw it away?" You decide. The app does not choose for you.
 
-- 一顿饭 = 一只或几只猫 + 若干组成。每个组成：食物（库存批次、分份或自由文本）、角色（主食 / 辅料）、给出量和单位。
-- 记录时间点：放饭时间、收碗时间；剩余量可以按整顿记（大多数情况），能分开称时也可以按组成记。
-- 吃掉比例 = （给出总重 − 剩余重）÷ 给出总重；有热量数据时同时算吃掉的 kcal。按整顿记剩余时，各组成按给出比例分摊，统计里标明是分摊值。
-- 扣库存按给出量扣，不按吃掉的扣。
-- 每顿关联你命名的那一顿（如「午饭」），用于判断「这一顿有没有喂」。
-- 防重复喂：保存时如果同一只猫的这一顿已经有人记过，弹出「小橘的午饭 8:03 已经由 Tony 喂过」，可以选「取消」或「记成加餐」。离线时在下次同步时检查，重复的一条标出来让你处理。
-- 吃了多少未知：多只猫共用一个碗分不清谁吃的、「按计划喂了」、剩余量还没填，这三种情况下这只猫这一顿的进食算「未知」。未知的顿不触发「完全不吃」和「进食下降」提示，只提醒补填剩余量；不计入偏好估计。共用碗的顿记到「共享」，计入全家的消耗。
-- 剩余量可以晚些补填；放饭后超过设定时间仍未补填会提醒（见「提醒与健康提示」）。
-- 收碗时可选回答「爱吃 / 一般 / 不爱」，只对还分不出好恶的食物问，每天最多问一次（见「偏好判断与推荐」）；也可以随时打手动标签，挂在整顿或某个组成上。
+### F5 Feeding plan
 
-### F7 自助碗
+- The number of meals, their names (breakfast, lunch, dinner, late snack and so on) and their reminders are set by you in onboarding or Settings, and can be changed any time. Changes take effect that day and do not affect old records.
+- Each meal is set separately: a fixed time (such as 8:00) or a number of hours after the previous meal was served (such as 6). They can be mixed within a day, such as breakfast at 8:00 and lunch 5 hours after breakfast.
+- One-time change: the feeding reminder and the Today page offer "Next meal in N hours". It applies once, then the plan returns to normal.
+- Each meal can set: default kind of food, whether the bowl needs picking up, and the pickup time (1 hour for wet food by default, no pickup for dry food).
+- Meals not recorded in the app, such as those from an automatic feeder, can be added in one tap as "fed as planned". How much was eaten is unknown for these. See F6.
 
-作为白天不在家、放一碗干粮让猫自己吃的人，我想知道它一天实际吃了多少。
+- Each meal has a clear status: fed / not fed / not recorded yet. "Not fed" does not mean "did not eat", and even less "does not like it".
+- "Not fed" can have a reason: forgot, cat asleep or away, a lot left from the previous meal, fasting required by the vet, other. A note can be added. After that there are no more reminders for this meal, and the family sees who recorded it.
+- If the cat is fed after "not fed" was recorded, just record the meal and the status changes to "fed" automatically.
 
-- 一个自助碗记：哪几只猫在吃、放的是什么粮。
-- 每次添粮记添了多少克；每天固定时间（默认按一天的分界，设计参数）称一次碗里剩多少。
-- 当天吃掉量 = 上次称重剩余 + 期间添粮 − 这次称重剩余。只有一只猫吃时算到这只猫，多只猫时记到「共享」。
-- 没称重的那天吃了多少未知，处理同 F6；第二天称重时把两天合起来算日均。
-- 添粮按添的量扣库存。
+### F6 A meal
 
-### F8 零食与非完整营养食物
+As the person feeding the cat, I want to record the several things in one meal together, and know afterwards how much was eaten.
 
-- 零食单独记录：零食、数量、时间、谁给的、照片。
-- 当天「其他」类食物（零食，以及没标完整营养的辅料、副食，见 F3）的热量合计 ÷ 当天目标热量 ≥ 10% 时提醒「今天零食和辅料已经到上限」，接近 8% 时提示（8% 是设计参数）。目标热量来自计算器或兽医设定值。
-- 把辅料算进上限是按 VCA「其余 90% 的热量应来自完整均衡的主食」推出来的，可在设置里关掉，只算零食。
-- 没填热量的不参与计算，并提示补填。
+- A meal = one or more cats + several components. Each component has: food (stock batch, portion or free text), role (main / topper), amount served and unit.
+- Times: when served and when picked up. The leftover can be recorded for the whole meal (the usual case), or per component when they can be weighed separately.
+- Eaten share = (total served − leftover) ÷ total served. With calorie data, kcal eaten are calculated too. When the leftover is for the whole meal, it is split across components by the share served, and statistics mark it as a split estimate.
+- Stock is deducted by the amount served, not the amount eaten.
+- Each meal is linked to the meal you named (such as "lunch"), to tell whether this meal has been fed.
+- Adding something to coax the cat: if it does not eat, or eats little, tap "Add something to coax" on this meal and record what was added (freeze-dried food, treats, goat milk, broth and so on), how much, when, and **how much it had eaten before that**: choose "nothing / a little / about half / most", or enter the leftover weight. This can be skipped, and can be done several times in one meal.
+- What was mixed in from the start is still a topper. Only what was added later is coaxing. The two are counted separately, because coaxing only happens when the cat does not want to eat. Mixing them would make freeze-dried food look as if it reduced eating.
+- Coaxing food is deducted from stock as usual, and its calories count towards the treat and topper limit (F8).
+- The screen shows "how much it ate by itself" and "how much it ate after coaxing" for this meal, and how many meals in recent weeks needed coaxing.
+- Extra meals: an "extra meal" can be recorded at any time from the "+" menu or the Today page, without waiting for a planned time and without using up breakfast, lunch or dinner. It can be a full meal or a small amount. If only treats are given, record treats as usual (F8).
+- Extra meals are deducted from stock and count towards the day's calories. Before saving, the app shows how much was eaten today and how far that is from the target. It warns above the target but does not block.
+- By default an extra meal does not delay the next meal. If the next one is fed by interval, you can choose on save to count from the extra meal. If the cat ate at an extra meal, the "24 hours without eating" timer restarts too.
+- An extra meal also counts as a meal for the rule against serving the same can twice in a row.
+- The leftover can be entered as net weight, or with "Weigh with the bowl" on, as the total with the bowl, and the app subtracts the bowl weight (see F7).
+- Protection against feeding twice: the day a meal belongs to is calculated from the day boundary and stored on save, so changing the boundary later does not affect old records. Extra meals and deleted records are not checked. If this meal has already been recorded for the same cat, saving shows "Lin already gave Mikan lunch at 8:03", with "Cancel" or "Record as extra meal". When offline, the check runs at the next sync, and the duplicate stays on the phone, marked for you to handle.
+- Amount unknown: when several cats share a bowl and it is unclear who ate, when it was "fed as planned", or when the leftover has not been entered yet, this cat's intake at this meal is "unknown". Unknown meals do not trigger "not eating at all" or "eating less", only a reminder to fill in the leftover. They do not enter the preference estimate. Shared-bowl meals are recorded as "shared" and count towards the household's use.
+- The leftover can be filled in later. If it is still missing after the set time, there is a reminder (see "Reminders and health alerts").
+- A manual tag "likes / neutral / dislikes" can be set any time, on the whole meal or on one component.
 
-### F9 换粮过渡
+### F7 Automatic feeders, free-feeding bowls and bowl weight
 
-- 把一款主食换成另一款时，可以建一个换粮计划：旧粮、新粮、天数。
-- 默认 7 天：第 1–2 天新粮 25%，第 3–4 天 50%，第 5–6 天 75%，第 7 天 100%（见「标准与出处」）。
-- 开饭提醒和一顿饭页面按当天比例给出两种粮各多少克。
-- 可以在任何一天选「放慢」，把当前比例再延长几天；这期间吃得少、便便变稀或吐了，提醒「可以放慢换粮，持续的话问问兽医」。
-- 换粮期间的顿在偏好统计里带「换粮中」标记。
+As someone who is out during the day and leaves a bowl of dry food, I want to know how much my cat actually eats in a day.
 
-### F10 玩具与玩耍
+- A free-feeding bowl records which cats eat from it and what food is in it.
+- Each refill records how many grams were added. Once a day at a fixed time (the day boundary by default, design parameter), weigh what is left.
+- Eaten that day = leftover at the last weighing + food added since − leftover at this weighing. With only one cat it counts for that cat. With several it is recorded as "shared".
+- On a day without weighing, the amount is unknown and handled as in F6. At the next weighing, the two days are combined into a daily average.
+- Refills are deducted from stock by the amount added.
 
-作为陪玩的人，我想记下今天玩了什么、玩得怎样，知道它爱玩哪一类，下次换着玩。
+Automatic feeders:
 
-- 玩具是库存的一类，有状态（在用 / 收起来 / 坏了）和属性：类型（逗猫棒、羽毛、毛绒老鼠、球、激光、猫薄荷 / 木天蓼、益智喂食器、纸箱 / 隧道、电动）、运动方式（空中 / 地面 / 不动）、是否需要人陪。
-- 一次玩耍：哪只猫、开始时间、总时长、备注、照片，加上一个或多个玩具；每个玩具各打一个投入程度（不理 / 碰一下 / 认真玩 / 玩疯了）。
-- 玩具可手动打爱玩 / 一般 / 不爱玩；自动评估见「偏好判断与推荐」。
-- 类型总结：按类型和运动方式汇总投入程度，给出一句话建议，比如「它对空中移动的羽毛类最投入，地面滚动的球类兴趣低」，并附数据条数。
-- 「坏了」的玩具可一键加入购物清单。
+- Each feeder records: what food it holds, about how many grams per portion, and how many portions per meal. Amount served = portions × grams per portion, and this number is used for records and stock.
+- Setup explains once: "An automatic feeder does not always serve the same weight. The app uses the fixed value you enter, so there will be some error." After that, related numbers are labelled "estimate", with no repeated pop-ups.
+- You enter the grams per portion. Optional calibration helps: serve 10 portions in a row, weigh the total and take the average. It also works without weighing. After changing the food, the app suggests checking again.
+- If it serves by meal, it is recorded under that meal, and a missing leftover is handled as in F6. If not, only the day's total is recorded.
 
-### F11 排泄
+Bowl weight (optional):
 
-- 便便：时间、几坨、粪便评分（Purina 1–7 分，界面配示意图，2 分为理想）、异常勾选（带血、粘液、有异物、用力 / 叫、拉在盆外）、照片。
-- 尿团：时间、个数、大小（小 / 中 / 大）、异常勾选（很多很小的尿团、频繁进出猫砂盆、用力但没有尿、带血、尿在盆外）、照片。
-- 铲一次可以同时记便便和尿团；多猫共用猫砂盆分不清时记到「共享」。
-- 勾选「用力但没有尿」或「很多很小的尿团」时立即弹出紧急提示（见「标准与出处」），尤其对公猫。
+- Settings has a "Weigh with the bowl" switch, off by default. When off, the net leftover is entered directly and nothing about bowl weight appears.
+- When on, record each bowl's empty weight once. At pickup or when weighing a free-feeding bowl, weigh it with the bowl and enter the total. Leftover = total − empty bowl.
+- If the total is less than the empty bowl, the app asks you to check and never saves a negative number. Changing an empty bowl weight only affects later records.
 
-### F12 呕吐与毛球
+### F8 Treats and foods that are not complete
 
-- 记录：时间、哪只猫、类型（毛球 / 未消化的食物 / 液体或泡沫 / 其他）、异常勾选（带血、吐后没精神、吐后不吃）、照片。
-- 自动关联这次呕吐前 3 小时内的那一顿（设计参数）；那一顿不计入偏好估计，在饭的详情里显示「这顿后吐了」。
-- 带血时立即紧急提示；频率提示见「提醒与健康提示」。
-- 计入周报、月报和就医 PDF。
+- Treats are recorded separately: which treat, how much, when, who gave it, photos.
+- When calories of "other" foods that day (treats, plus toppers and side food not marked complete, see F3) ÷ the day's target calories reach 10%, warn "Treats and toppers have reached today's limit". There is a notice at 8% (8% is a design parameter). The target comes from the calculator or the vet's value.
+- Counting toppers towards the limit is inferred from VCA's "the other 90% of calories should come from a complete and balanced main food". It can be turned off in Settings to count treats only.
+- Items without calories are left out of the calculation, and the app asks for them.
 
-### F13 饮水与换水
+### F9 Food transition
 
-饮水量在多猫家庭里分不到每只猫，所以这一块以换水为主。
+- When changing from one main food to another, create a transition plan: old food, new food, number of days.
+- 7 days by default: 25% new food on days 1–2, 50% on days 3–4, 75% on days 5–6, 100% on day 7 (see "Standards and sources").
+- The feeding reminder and the meal page give the grams of each food for the day.
+- On any day you can choose "slow down" to extend the current share for a few more days. If the cat eats less, has softer stool or vomits during this time, the app says "You can slow the transition down. If this continues, ask your vet".
+- Meals during a transition carry a "transition" mark in the preference statistics.
 
-- 每次换水记：哪个碗、时间、谁换的；每个碗设换水间隔，到时提醒换水，换完提醒消失。
-- 选填：倒入量和换水时剩余量。填了的话按「（上次倒入 − 本次剩余）÷ 间隔天数」折算全家日均，只看趋势，不算到单只猫。
-- 可选设一个不让猫喝的「对照碗」测蒸发，有就扣掉。
-- 没有填量的记录时，报告和就医 PDF 只写换水频率，不出现饮水量；饮水变化的提示也只在有量的时候才判断。
+### F10 Toys and play
 
-### F14 每日 memo
+As the person who plays with the cat, I want to record what we played with and how it went, learn which kinds it likes, and change toys next time.
 
-- 每只猫每天一条：精神、食欲、排泄、玩耍各三档（好 / 一般 / 差），自动带出当天的饭量、便便、尿团、呕吐、玩耍次数作参考，加自由文字和照片。
-- 晚上提醒写（默认 21:30，设计参数）；第二天上午还能补写前一天的。
+- Toys are a kind of stock with a state (in use / put away / retired) and attributes: type (wand, feather, plush mouse, ball, laser, catnip / silver vine, puzzle feeder, box / tunnel, electric), motion (air / ground / still), and whether a person is needed.
+- One play: which cat, start time, total duration, note, photos, plus one or more toys. Each toy gets its own engagement (ignored / touched it / played seriously / went wild).
+- A toy can be tagged by hand as loves it / neutral / dislikes it. For automatic ratings, see "Preferences and suggestions".
+- Type summary: engagement summarized by type and motion with one sentence of advice, such as "It is most engaged with feathers moving in the air and less interested in balls rolling on the ground", with the number of records.
+- Retiring: record the date and reason (broken / lost / unsafe / not liked / other). Retired toys are no longer suggested, while history and statistics stay. The same product can be added to the shopping list in one tap, and retiring can be undone.
+- Use: each toy shows how long it has been used (from first play to today or retirement), how many plays, total minutes of the plays it took part in, and average engagement. A play with several toys only has a total duration, so the app writes "took part in X minutes of play" and does not split it.
+- Brand, price, purchase date and shop are optional. If filled in, toys can be filtered by brand, type and shop, and compared by time in use, number of plays, engagement and average cost per play. Missing values go under "not filled in".
 
-### F15 用药
+### F11 Litter box
 
-- 药品是库存的一类：通用名、规格、剂型、开封后保质期；每次「已喂」按计划剂量扣库存；剩余少于 7 天用量时提醒开药（设计参数）。
-- 用药计划：剂量、时间规则、起止日期、宽限时间、提醒谁；每个剂次在服务器上唯一，第二个人再点「已喂」返回 409 并显示谁几点喂的；超过宽限变「漏服」，可补记；不建议加倍补喂。
-- 过期的药标红，用过期批次要二次确认，导出时标出。app 不计算、不推荐药物剂量。
+- Poop: time, number of pieces, fecal score (Purina 1–7 with pictures, 2 is ideal), abnormal signs (blood, mucus, foreign objects, straining / crying, outside the box), photos.
+- Urine clumps: time, number, size (small / medium / large), abnormal signs (many very small clumps, frequent trips to the box, straining with no urine, blood, outside the box), photos.
+- One cleaning can record both. When several cats share a box and it is unclear whose it is, record it as "shared".
+- Poop and pee during outings are stored here too, marked "outing" (see F21). "Outside the box" does not apply to them.
+- Ticking "straining with no urine" or "many very small clumps" shows an urgent alert at once (see "Standards and sources"), especially for male cats.
 
-### F16 就诊记录
+### F12 Vomiting and hairballs
 
-- 每次看兽医记：日期、医院、看的是什么问题、诊断（照医生说的写）、开的药、体重、复诊日期、费用、附件照片（处方、检查单）。
-- 开的药可以一键建成用药计划和药品库存，剂量照处方填。
-- 有复诊日期时，提前 1 天提醒（设计参数）。
-- 就诊记录进入就医 PDF 的「近期就诊」。
+- Record: time, which cat, type (hairball / undigested food / liquid or foam / other), abnormal signs (blood, low energy after, not eating after), photos.
+- It is linked automatically with the meal within 3 hours before it (design parameter). That meal does not enter the preference estimate, and its details show "Vomited after this meal".
+- Blood shows an urgent alert at once. For frequency alerts, see "Reminders and health alerts".
+- Included in weekly and monthly reports and the vet PDF.
 
-### F17 猫砂
+### F13 Water and water changes
 
-- 猫砂是库存的一类。每个猫砂盆记：用的哪种猫砂、多久整盆换一次（你自己设）。
-- 整盆换砂时记一次，扣掉用了多少；到时间提醒整盆更换。
-- 按扣减算猫砂的「还能用几天」，和其他库存一样进购物清单。
+In a home with several cats, water cannot be assigned to each cat, so this part is centred on water changes.
 
-### F18 计算器
+- Each change records which bowl, when and who. Each bowl has a change interval. The reminder comes when it is due and disappears after the change.
+- Optional: amount poured and amount left. If entered, "(last poured − left now) ÷ days between" gives a daily household average, shown as a trend only and never per cat.
+- Optionally, set a "control bowl" the cats cannot reach to measure evaporation, which is then subtracted.
+- Assisted water is not recorded here and does not count towards the household average (see F20).
+- When no amounts are entered, reports and the vet PDF only show how often water was changed, with no amount. Alerts about changes in drinking are only judged when there are amounts.
 
-- 按体重、年龄段、绝育、活动量给出每日热量、主粮克数、饮水的参考范围，公式和系数见「标准与出处」。
-- 幼猫、怀孕、哺乳、有慢性病记录：不给计算值，显示「请按兽医给的量」。
-- 用户可以手动设定兽医给的目标，设定后以它为准，计算值只作对照；每处计算值旁写「仅供参考，以兽医意见为准」。
+### F14 Daily memo
 
-### F19 每月花费
+- One per cat per day: energy, appetite, litter box and play, each with three levels (good / OK / poor). The day's food, poop, urine clumps, vomiting and number of plays are filled in for reference, plus free text and photos.
+- There is an evening reminder (21:30 by default, design parameter). The previous day's memo can still be added the next morning.
 
-- 库存批次的购买价格和就诊费用按月汇总，分成：主粮、罐头、辅料和零食、猫砂、玩具、药、就诊、其他。
-- 显示在月报里，也可以在报告页按月查看；没填价格的不计入，并写明有几条没填。
+### F15 Health plan
 
-## 偏好判断与推荐
+As a cat's carer, I want medicine and all regular care in one place, with reminders when due and a record when done.
 
-爱不爱吃、爱不爱玩分三层：你打的手动标签优先；没有标签时用按吃掉比例（或玩耍投入度）估出的自动评分；再往上汇总成「类型偏好」和一句建议。自动评分用分数回归把一顿饭的吃掉比例拆到主食和辅料上，并给近期数据更高权重来看趋势。
-
-### 饭：自动评分模型
-
-每一顿饭是一条观测，y = 整顿吃掉比例（0–1）。用分数响应模型（fractional logit，Papke & Wooldridge 1996 的准似然估计），每只猫单独估：
-
-```latex
-\operatorname{logit} E[y_m] = \alpha + \sum_j \beta_j\, \mathrm{main}_{mj} + \sum_k \gamma_k\, \mathrm{topper}_{mk} + \delta\, \mathrm{thawed}_m + \theta_{\mathrm{slot}(m)} + \phi\, \mathrm{hours\_since\_last\_meal}_m
-```
-
-- 主食效应 β：控制了辅料、是哪一顿、是否解冻、离上一顿多久之后，这款主食本身受不受欢迎。
-- 辅料效应 γ：加了这个辅料，吃掉比例平均高多少。
-- 控制饥饿程度：离上一顿越久越饿、吃得越多，不控制会把「饿」误当成「爱吃」。
-- 时间加权：每条观测按半衰期 21 天衰减（设计参数），所以估计值反映近期口味；另外单独比较最近 14 天和更早的估计，差异超过一个标准误就标「最近变得更爱吃 / 不爱吃」。
-- 数据少时收缩：加岭惩罚，向同成分、同质地的食物收缩（见下面「数据不够或分不出好恶时」）；界面按标准误显示「数据少 / 中 / 多」。
-- 搭配交互：某个主食和某个辅料同时出现至少 3 顿、分开也各至少 3 顿时，才加入「主食 × 辅料」交互项。
-- 不进入偏好估计的顿：当天有健康提示或 memo 精神为「差」的顿、之后吐了的那一顿、换粮中的顿、吃了多少未知的顿（共用碗、「按计划喂了」、剩余量没填）。前两种仍进入健康统计。
-
-模型给出的几种结论，会用一句话写在食物详情和周报里：
-
-| 情况 | 判断方法 | 显示 |
+| Type | Items | How it reminds |
 | --- | --- | --- |
-| 本身爱吃 | β 显著高于平均 | 爱吃 |
-| 靠辅料才吃 | β 低，但和某辅料一起时预测吃掉比例高 | 「单吃一般，加羊奶才吃得好」 |
-| 换了辅料还爱吃 | 跨不同辅料的预测值都高 | 「不挑辅料，都爱吃」 |
-| 搭配不合 | 交互项显著为负 | 「和冻干一起时反而吃得少」 |
-| 吃腻了 | 近期估计明显低于早期 | 「最近吃得少了，可以冷却几天」 |
+| By dose | Medicine, eye drops, deworming | At planned times, each one confirmed separately |
+| By last completion | Teeth brushing, ear cleaning, baths, nail trimming and so on | The timer restarts when done and reminds again after the interval |
+| By date | Vaccines, checkups | Before the date (7 days and 1 day by default, design parameter). After it is done, enter the next date |
 
-手动标签和自动评分不一致时，两者都显示，推荐以手动标签为准，并问一句「最近数据显示它吃得不错，要不要更新标签？」。
+- Items can be custom, and an item's reminder type can be changed, such as reminding by date for monthly deworming.
+- You set the intervals for vaccines, deworming and care following your vet's advice. The app gives no defaults.
+- Each completion records: time, who did it, note, photos, and optionally cost and clinic. It can also be recorded directly without a plan.
+- Vaccines and checkups can be linked to a vet visit (F16). When linked, the cost is counted once, under the visit.
 
-### 按成分看爱吃什么
+Medicine, eye drops and deworming also have:
 
-每款食物填了主要成分（见 F3），模型在食物效应之上再分一层：食物效应 = 主成分效应 + 质地效应（肉泥 / 肉块 / 汤汁 / 干粮）+ 这款食物自己的偏离。这样能得出「爱吃鱼类，牛肉吃得少」这样的结论，新买的一款鱼罐头一开始也有个合理的估计。成分结论至少要有两款不同的食物、合计 6 顿以上才显示（设计参数）。
+- Medicine is a kind of stock: generic name, strength, form, shelf life after opening. Each "given" deducts the planned dose. When less than 7 days are left, the app reminds you to get more (design parameter).
+- Medicine plan: dose, time rules, start and end dates, grace time, who is reminded. Each dose is unique on the server. A second person tapping "given" gets 409 and sees who gave it and when. After the grace time it becomes "missed" and can be recorded late. Giving a double dose to catch up is not advised.
+- Expired medicine is marked in red. Using an expired batch needs a second confirmation and is marked in exports. The app does not calculate or recommend doses.
 
-### 数据不够或分不出好恶时
+### F16 Vet visits
 
-- 什么时候算分不出：这款食物有效的顿少于 3 顿；或者估计的误差太大，区间同时跨过「爱吃」和「不爱」；或者 80% 以上的顿都吃光了（每次都吃光，看不出它更爱哪个）。
-- 显示「还分不出」，不写爱吃或不爱。没有数据从不当作不爱吃。
-- 先借同类的：按主成分、质地、品牌向同类食物收缩，同类数据多时用同类的平均作起点，并写明「按鱼类罐头估计」。
-- 推荐里当中性：分不出的食物不加分也不减分，靠汤普森抽样的探索项自然轮到它。
-- 收碗时问一句：只对分不出的食物，收碗时可选回答「爱吃 / 一般 / 不爱」，每天最多问一次，可以跳过；回答作为一条观测进入模型，不直接变成标签。
-- 双碗对比（可选）：想尽快分出两款食物的高下时，同时放两碗等量的食物，过一段时间（默认 30 分钟，设计参数）分别称剩余，下次左右对调。这是宠物食品行业测适口性的常用做法（见「方法参考」）。两碗合计不超过这一顿原本的量，不额外加餐。
+- Each visit records: date, clinic, the problem, the diagnosis (as the vet said it), prescribed medicine, weight, follow-up date, cost, and photos of attachments (prescriptions, test results).
+- Prescribed medicine can be turned into a health plan and medicine stock in one tap, with the dose from the prescription.
+- If there is a follow-up date, the reminder comes 1 day before (design parameter).
+- Visits appear under "Recent visits" in the vet PDF.
 
-### 玩具：同一套思路
+### F17 Litter
 
-一次玩耍里的每个玩具是一条观测（一次玩了三个就是三条），投入度四档换算成 0、1/3、2/3、1，用同样的分数回归；协变量换成：玩具、同一次里还玩了几个别的、离上次玩同一个玩具多久、一天里的第几次、离上一顿饭多久。玩具效应再按类型和运动方式分层（玩具效应 = 类型效应 + 个体偏离），汇总出「爱玩哪一类」。数据少时同样显示「还分不出」，处理方式和饭一样。
+- Litter is a kind of stock. Each litter box records which litter it uses and how often it is fully changed (set by you).
+- A full change is recorded once and deducts the amount used. A reminder comes when it is due.
+- "Days left" for litter is calculated from the deductions, and litter goes into the shopping list like other stock.
 
-### 推荐
+### F18 Calculator
 
-每次提醒开饭或点开「今天玩什么」时，按下面的顺序排出 3 个推荐，每个附一句理由（如「冷冻优先」「5 天没吃了」「爱吃」「再试一次，上次是 12/10」）。
+- By weight, age group, neutered or not and activity, it gives reference ranges for daily calories, grams of main food and water. For formulas and factors, see "Standards and sources".
+- For kittens, pregnant or nursing cats, and cats with a recorded chronic illness, no value is given, only "Please use the amount your vet gave".
+- You can set the vet's target by hand. It then takes priority and the calculated value is only for comparison. Every calculated value has "For reference only, follow your vet's advice" next to it.
 
-1. 过滤：有库存或有分份；这一顿可吃；冷藏已过期的不推荐；上一顿吃过的那一款罐头不推荐给这一顿（不管是不是同一罐开出来的，这条优先于「快到期」）；有换粮计划时按当天比例给出新旧粮；猫在治疗期且兽医限定了食物时，只推荐被标为「处方」的食物。
-2. 安全和库存优先：在不违反不连吃的前提下，冷藏快到期的分份 → 冷冻分份（放得越久越靠前）→ 其他。快到期的分份因为不连吃排不进来时，按 F4 的「赶不上的提醒」问你。
-3. 打分：分数 = 偏好估计 − 冷却惩罚 + 探索项。冷却惩罚随距离上次吃（玩）的时间衰减，默认食物 2 顿、玩具 24 小时后基本消失（设计参数）。探索项用汤普森抽样：从每个选项估计值的分布里抽一次，数据少或很久没试的选项有机会排到前面。
-4. 再尝试不爱的：只在「合适时机」放进推荐，并且每 5 顿最多 1 次（设计参数）。合适时机 = 最近 2 顿吃掉比例都 ≥ 80%、当天没有健康提示、上一顿不是拒食。饭的再尝试默认建议「少量，和爱吃的一起给」，避免整顿不吃；玩具的再尝试放在当天第一次玩、精神好的时候。连续 3 次再尝试都不接受，30 天内不再自动推荐（设计参数）。
-5. 轮换依据：同一个玩具反复玩会很快习惯化、换玩具能恢复兴趣，猫对同一种食物反复吃时进食动机也会下降（出处见「标准与出处」）。所以冷却和轮换是默认行为，但只在已经吃过、玩过的东西之间轮换；新食物由你自己加入。
+### F19 Monthly spending
 
-所有推荐都只是建议，选别的不拦截，也不影响记录。
+- Purchase prices of stock batches, vet costs and costs entered in the health plan are summed by month, split into: main food, cans, toppers and treats, litter, toys, medicine, vet visits, care, other.
+- Shown in the monthly report and by month on the Reports page. Items without a price are not counted, and the app says how many there are.
 
-## 提醒与健康提示
+### F20 Assisted water and food
 
-暂时没有 Apple 开发者账号，服务器不能向手机推送，所以所有提醒都由手机自己排本机通知。记录本身照常同步，家人记的东西你都能看到，只是「家人刚记了」不一定来得及拦住你手机上已经排好的提醒。
+As someone caring for a sick cat, I want water and food given by syringe or similar to be recorded separately, for the vet to see and without mixing it with what the cat eats and drinks by itself.
 
-### 家人记了，我的手机会知道吗
+- Record: time, which cat, water or food, amount (mL for water, g for food, calories optional), method (syringe / dropper / feeding tube / other), reason, who gave it, the cat's reaction (went well / resisted / vomited), note, photos.
+- Assisted water does not count as a water change or towards the household average. Assisted food does not count towards the eaten share, preferences or "which meal goes best". If calories are entered, daily calories list "of which assisted" separately.
+- Assisted food does not count as eating by itself. It does not delay the "24 hours without eating at all" alert or make it disappear.
+- If stock is used, a batch can be chosen for deduction. Choosing "vomited" offers to record a vomiting entry next.
+- The vet PDF lists the number of times and the total. The app gives no suggested amount and shows "Please use the amount your vet gave".
 
-- **会同步：**打开 app、切回前台、下拉刷新，以及 iOS 安排的后台刷新时，app 都会从服务器拉最新记录，并把已经不需要的本机提醒取消。
-- **做不到的：**本机通知是提前排在你手机上的，到点由 iOS 直接弹出，弹出前 app 没有机会再问服务器。如果这段时间你没打开过 app，后台刷新也没轮到（iOS 自己决定什么时候刷新），家人已经记了的事你仍会收到提醒。
-- **缓解：**补记类提醒的文案写「家人可能已经记了，点开看一眼」；点开通知时 app 先同步再显示，已有记录就直接告诉你谁几点记的。喂药的防重复不受影响：点「已喂」时服务器会拒绝重复的记录。
-- 以后有了开发者账号，加上服务器推送就能在家人记录后立刻收掉别人手机上的提醒。
+### F21 Outings
 
-### 日常提醒
+As someone taking a pet out, I want to record how long we were out and what happened.
 
-| 提醒 | 什么时候响 | 默认值依据 |
+- Record: which pets, type (walk / vet / other), start and end time, duration (automatic, editable), memo, optional distance, photos. Tap start when leaving and end when back, or add it afterwards.
+- Distance is entered by hand. The MVP does not read location.
+- Poop and pee can be recorded on the way. There is only one copy, stored in the litter box records and linked to this outing: it can be seen in both places, and a change in one shows in the other.
+- When an outing is deleted, the app asks whether to delete or keep the records made on the way.
+- Poop on the way counts for the "48 hours without poop" check. "Litter box not recorded" only looks at the boxes at home.
+- When the type is vet, it can be linked to a vet visit.
+- The data is designed so dogs can be walked later. In the MVP only cats can be chosen, dog profiles are not open, and cat standards are not applied to dogs.
+
+## Preferences and suggestions
+
+The algorithms, formulas and open parameters for all estimates and analyses are collected in [algorithms.md](algorithms.md).
+
+What a cat likes to eat or play with has three layers. Your manual tag comes first. Without one, an automatic rating estimated from the amount eaten (or play engagement) is used. Above that, they are summarized into type preferences and one sentence of advice. The automatic rating is based on the absolute amount eaten compared with this cat's usual meal, corrected for whether the food was finished, split across the main food and toppers, with more weight on recent data.
+
+### Meals: three analyses
+
+They answer three questions:
+
+1. Which cans, as the main food, the cat likes and dislikes.
+2. Which ingredients in the cans it likes and dislikes.
+3. Whether this meal went well.
+
+Conditions: a meal may have several components, portions differ, and appetite differs between breakfast and dinner. Only what is recorded anyway is used: how much of each was served, how much was left, which meal, when, toppers, and the main ingredients of the can. There is no change to feeding, no testing and no questions to answer.
+
+The three questions share one model, which splits how much was eaten at a meal into the effects of the main food, toppers, meal slot, time since the last meal and that day's appetite. If some is left, that is how much it wanted. If it is finished, that only counts as "at least". Meals not touched at all are counted separately as a refusal rate. All three analyses run automatically on the server and return results as soon as a pickup is saved, with no R, AI service or manual step. For the algorithm and simulation checks, see part C of [algorithms.md](algorithms.md).
+
+**1. Which cans it likes**
+
+- Each can gets a "wanted amount" (usual meal = 100), with the effects of what was served with it, portion size and meal slot removed, compared with the average of all cans this cat has eaten.
+- Shown as: likes / probably likes / neutral / probably dislikes / dislikes / can't tell yet. A conclusion needs at least 3 meals.
+- Opening it shows which meals, how much was served and eaten, and what else was served. Frequent refusals are stated: "3 of 8 meals untouched".
+- Examples: "Fish can 118, likes it (9 meals)", "Beef can 82, dislikes it".
+
+**2. Which ingredients it likes**
+
+- When a can has several ingredients (such as rabbit and chicken), different cans are compared to separate them: if it likes the rabbit can, is neutral about the chicken can, and rabbit with chicken lies in between, then it is rabbit that it likes.
+- Only the ingredients you chose are used, with no percentage or order. They count equally: two ingredients are 1:1.
+- A conclusion needs the ingredient to appear in at least 2 cans and 6 meals in total, and cans without it to have been served (design parameter). It is shown with the same levels as cans.
+- When two ingredients always appear together, write "cannot be told apart". When a specific ingredient is uncertain, name only the category, such as "Likes fish, can't tell which kind yet".
+- If it likes several cans with the same ingredient, the credit goes to the ingredient. If it likes only one, the credit goes to that can.
+
+**3. Whether this meal went well**
+
+- Compared with the usual meal in the same slot, because appetite differs between breakfast and dinner. Example: if it usually eats 45 g at breakfast and 35 g at dinner, then 30 g is "ate poorly" at breakfast and "normal" at dinner.
+- Shown as: ate well (over 20% more, or finished and no less than usual) / normal / finished, normal (less than usual was served, it might have eaten more) / ate poorly (over 20% less) / untouched (design parameter).
+- Shown right after pickup, with the grams eaten and the share. One more sentence states a fact about the food: "It usually dislikes this one" or "It usually likes this one, so this is unusual". Causes are not guessed.
+- Extra meals are not rated. Health alerts for continued decline have their own rules (see "Reminders and health alerts").
+
+**Common rules**
+
+- Recent records matter more: each one decays with a half-life of 90 days (design parameter). In addition, the last 14 days are compared with earlier records every week. "Likes it more / less recently" is shown only when the difference is over 2.5 standard errors and at least 20%, two weeks in a row (design parameter).
+- A can with little data starts from the average of cans with the same ingredients and texture, stated as "estimated from fish cans". Having no data is never taken as dislike.
+- Meals that do not enter 1 and 2: not fed, amount unknown (shared bowl, "fed as planned", leftover missing), extra meals, days with a health alert or "poor" energy in the memo, meals followed by vomiting, and meals during a transition.
+- Coaxed meals only count what the cat ate by itself before anything was added. The effect of coaxing is calculated separately: which addition led to the most extra eating, and how often it worked.
+- Things always served together are shown as "cannot be told apart". When leftovers can be weighed separately, the app shows directly which was finished and which was left.
+- Suggestions do not add or subtract points for "can't tell yet". They sample from the estimate and its error.
+- Manual tags can be set at any time. Eating fast or coming at once is not taken as liking it more (see "Method references").
+
+The model's conclusions are written as one sentence in the food details and weekly report:
+
+| Case | How it is judged | Shown |
 | --- | --- | --- |
-| 开饭 | 按每一顿的设置：固定时间，或上一顿放饭后几小时；可以只对下一顿临时改。通知里带第一个推荐、要先吃的分份和换粮比例 | 你自己设 |
-| 收碗 | 湿食放饭后 1 小时；干粮默认不提醒，可自设。放饭的那台手机当场排，最准 | Purina、PetMD：湿食在碗里不超过约 1 小时 |
-| 记一下吃了多少 | 收碗时间过了 15 分钟还没填剩余量；「按计划喂了」和共用碗的顿也提醒补填 | 设计参数 |
-| 这一顿记了吗 | 计划时间过了 60 分钟还没有这一顿的记录 | 设计参数 |
-| 自助碗称重 | 到了每天称重的时间还没称 | 设计参数 |
-| 冷藏分份快到期 | 开罐后第 3 天的第一顿之前；因为不连吃赶不上时，提前在开饭提醒里问你 | Purina、PetMD：开罐后冷藏 3 天 |
-| 冷冻分份放久了 | 放到期限的一半时提示尽快吃；满 3 天（可调）的前一顿再提醒 | 设计参数 |
-| 零食和辅料快到上限 | 记录时立即算：到目标热量的 8% 提示，10% 警告 | WSAVA、VCA：零食 < 10% |
-| 铲屎没记 | 当天 21:00 还没有便便或尿团记录 | 设计参数 |
-| 每日 memo | 当天 21:30 还没写 | 设计参数 |
-| 换水 | 距上次换水超过这个碗设的天数 | 你自己设 |
-| 整盆换猫砂 | 距上次整盆更换超过你设的天数 | 你自己设 |
-| 喂药 | 按用药计划；30 分钟后仍待喂再提醒一次 | 你自己设（按兽医处方） |
-| 复诊 | 复诊日期前 1 天 | 设计参数 |
-| 换粮 | 换粮期间每天第一顿提示今天的新旧比例 | 见「标准与出处」 |
-| 库存 | 还能用天数低于阈值、快过期 | 你自己设 |
-| 重新安装 app | 用 Xcode 装好后第 6 天，提醒再用 Xcode 装一次 | 没有付费开发者账号时，装上的 app 7 天后打不开 |
+| Likes it for itself | Wanted amount clearly above the average of all products | Likes it |
+| Only eats it with a topper | Low wanted amount, but a high prediction together with a certain topper | "So-so alone, eats well with goat milk" |
+| Likes it with any topper | High predictions across different toppers | "Likes it with any topper" |
+| Do not go well together | Interaction term clearly negative | "Eats less when served with freeze-dried food" |
+| Bored of it | Recent estimate below earlier, meeting the three conditions above | "Eating less of it recently, give it a few days' rest" |
 
-### 紧急提示：一发现就提示
+When the manual tag and the automatic rating disagree, both are shown and suggestions follow the manual tag. The app asks once "Recent data shows it eats this well. Update the tag?"
 
-判断本身不费时间，区别只在于「发现」发生在什么时候：
+### Which meal goes best
 
-- **靠输入发现的：**排尿困难、连续变差等，在你保存记录的那一刻就在你手机上弹出；家人的手机在下一次同步时发现，并当场弹一条本机通知。
-- **靠时间发现的：**「24 小时完全不吃」「48 小时没排便」要等时间过去才成立，没有一条输入能触发它。做法是每次有新的饭或便便记录，每台手机就把一条本机通知排在「最后一次吃东西 + 24 小时」和「最后一次便便 + 48 小时」，有新记录就往后挪；到点没被挪走就响。
+Each meal you named (breakfast, lunch and so on) has its own statistics, on the cat page and in weekly and monthly reports.
 
-| 提示 | 触发条件 | 出处 |
+- Shown: average grams and kcal eaten, average amount served, average eaten share, finish rate (over 95% eaten counts as finished, design parameter), change between the last 14 days and before, and number of valid meals. Both the amount and the share are shown, because a low share of a large serving does not mean eating less.
+- Only non-extra meals with a known amount are counted. With fewer than 3 valid meals, write "Not enough records". Without calories, only grams are shown.
+- Everything recorded by meal has this analysis, including feeders that serve by meal with a leftover entered (labelled "estimate"). Feeders with only a daily total do not.
+- Two numbers are given: how much was actually eaten, and how the meal itself does with the food effect removed, meaning "if every meal had the same food, which one would be eaten more".
+- The food effect can only be removed if the same kind of food has been served at different meals. If it cannot be separated, the second number is not shown and the fact is stated as it is, such as "Only cans have been served at lunch, so we can't tell whether lunch goes well or the cans taste better".
+
+### Toys: the same approach
+
+Each toy in a play is one observation (three toys make three). The four engagement levels become 0, 33, 67 and 100 in the same regression, with these factors: the toy, how many other toys were used in the same play, time since the last play with this toy, which play of the day it is, and time since the last meal. The toy effect is layered by type and motion (toy effect = type effect + its own deviation), which gives "which kind it likes to play with". With little data it also shows "can't tell yet", handled in the same way as food.
+
+### Collecting data and starting automatically
+
+- Predictions and analyses need data first and start automatically once there is enough. The last onboarding page says what is available at once and roughly how long the rest takes: days left for dry food and cans about 1 week (range about 3 weeks, single products and treats about 4 weeks), eating less about 10 days, taste analysis and personal suggestions about 2 weeks (40 valid meals), favourite ingredients about 5 weeks, per-meal analysis with the food effect removed about 1 month, less play 4–5 weeks, boredom about 6 weeks. Urgent alerts such as difficulty urinating, blood in vomit and 24 hours without eating are available at once.
+- After the start condition is met, conclusions increase gradually. The app says how long it usually takes: about half the cans can be told apart after 1 month of continuous records, about 60% after 2 months and about 70% after 4 months (simulated, 3 meals a day, 10 cans), converted to each user's own pace. It only says "usually" and never promises a date.
+- Before the start, the place where the feature will appear shows progress and expected days, such as "26 of 40 meals, about 5 more days at the current pace", and says that filling in leftovers makes it faster. When it starts, the Today page says so once.
+- Before the start, suggestions only follow stock, portions and rotation, with the note "Still learning its tastes".
+
+### Suggestions
+
+At every feeding reminder, or when "What to play with today" is opened, 3 suggestions are ranked in the order below, each with one reason (such as "Frozen first", "Not eaten for 5 days", "Likes it", "Trying again, last time was 12/10").
+
+1. Filter: in stock or in portions; allowed at this meal; no chilled portions past their limit; no toys put away or retired; the can product from the previous meal is not suggested for this one (whether or not from the same can, and this comes before "about to expire"); with a transition plan, give the day's share of old and new food; when a cat is under treatment and the vet has restricted its food, only suggest food marked "prescription".
+2. Safety and stock first: without breaking the no-repeat rule, chilled portions about to expire → frozen portions (oldest first) → others. When a portion about to expire is kept out by the no-repeat rule, ask as in the "not-in-time reminder" of F4.
+3. Score: score = sampled wanted amount × (1 − refusal rate) − cooldown. The cooldown fades with the time since it was last eaten (or played with), and by default is almost gone after 2 meals for food and 24 hours for toys (design parameter). The sampled wanted amount uses Thompson sampling: one draw from the distribution of each option's estimate, so options with little data or not tried for a long time have a chance to rank high.
+4. Retrying disliked items: suggested only at a suitable time, and at most once every 5 meals (design parameter). Suitable means: the last 2 meals were both ≥ 80% eaten, no health alert that day, and the previous meal was not refused. A food retry suggests "a small amount, together with something it likes" by default, so the whole meal is not refused. A toy retry goes in the first play of the day, when energy is good. After 3 retries in a row are rejected, it is not suggested automatically for 30 days (design parameter).
+5. Basis for rotation: playing with the same toy repeatedly soon leads to habituation, and changing toys restores interest. Cats also lose motivation to eat the same food repeatedly (sources in "Standards and sources"). So cooldown and rotation are the default, but only among things the cat has already eaten or played with. New food is added by you.
+
+All suggestions are only advice. Choosing something else is not blocked and does not affect records.
+
+## Reminders and health alerts
+
+There is no Apple developer account for now, so the server cannot push to phones, and every reminder is a local notification scheduled by the phone itself. Records still sync as usual, and you can see everything your family records. Only "a family member just recorded it" may not arrive in time to stop a reminder already scheduled on your phone.
+
+### If a family member records it, does my phone know
+
+- **It syncs:** when the app is opened, comes to the foreground, is pulled to refresh, or when iOS allows a background refresh, it fetches the latest records and cancels local reminders that are no longer needed.
+- **What it cannot do:** a local notification is scheduled on your phone in advance and shown by iOS at its time. The app has no chance to ask the server first. If you have not opened the app in the meantime and no background refresh has run (iOS decides when), you will still get a reminder for something your family has already recorded.
+- **How this is softened:** catch-up reminders say "A family member may have recorded this already, tap to check". Tapping syncs first and then shows the result, and if there is a record, who made it and when. Urgent alerts triggered by time carry a similar note (see "Urgent alerts"). Protection against double doses is not affected: when "given" is tapped, the server rejects a duplicate.
+- Once there is a developer account, the server will check the latest records before pushing, so records that have synced will not cause false reminders, and the "may have recorded this already" note can go. One exception remains: if a family member recorded it but their phone is still offline, the server does not know either.
+
+### Everyday reminders
+
+| Reminder | When | Basis for the default |
 | --- | --- | --- |
-| 完全不吃 | 过去 24 小时里吃了多少已知的饭，吃掉比例都接近 0，没有吃零食，且这 24 小时里没有「吃了多少未知」的顿 | Cornell：成年猫厌食持续 24 小时就可能严重影响健康；VCA、伊利诺伊大学：连续几天不吃有脂肪肝风险 |
-| 排尿困难 | 记录了「用力但没有尿」或「很多很小的尿团」 | Cornell、MSD 兽医手册：尿道阻塞是急症，公猫风险更高 |
-| 不排便 | 距上一次便便记录超过 48 小时 | VCA：48–72 小时未排便联系兽医；Vets Now：48 小时未排便应看兽医 |
-| 吐了带血 | 呕吐记录勾选「带血」 | Cornell、MSD：呕吐带血应尽快看兽医 |
-| 吐得频繁 | 毛球以外的呕吐 7 天内超过 1 次；或 24 小时内 3 次以上 | Cornell：每周吐超过 1 次应检查；MSD：一天吐一两次以上、持续 1–2 天以上应看兽医 |
+| Feeding | As set for each meal: a fixed time, or hours after the previous meal was served. The next meal alone can be changed. The notification includes the first suggestion, portions to use first and the transition share | Set by you |
+| Pick up the bowl | 1 hour after wet food is served. No reminder for dry food by default, but you can set one. Scheduled at once on the phone that recorded the meal, which is the most accurate | Purina, PetMD: wet food should not stay in the bowl more than about 1 hour |
+| How much was eaten | 15 minutes after pickup time with no leftover entered. Also for "fed as planned" and shared-bowl meals | Design parameter |
+| Was this meal recorded | 60 minutes after the planned time with no record. "Fed" or "Not fed" can be chosen on the notification | Design parameter |
+| Weigh the free-feeding bowl | When the daily weighing time has passed without weighing | Design parameter |
+| Chilled portion about to expire | Before the first meal of the 3rd day after opening. If the no-repeat rule means it cannot be used in time, the question comes earlier in the feeding reminder | Purina, PetMD: 3 days in the fridge after opening |
+| Frozen portion kept long | At half its limit, a note to use it soon. Again before the last meal within 3 days (adjustable) | Design parameter |
+| Treats and toppers near the limit | Calculated on saving: notice at 8% of target calories, warning at 10% | WSAVA, VCA: treats < 10% |
+| Litter box not recorded | No poop or urine clumps recorded by 21:00 (those on outings do not count) | Design parameter |
+| Daily memo | Not written by 21:30 | Design parameter |
+| Change water | More days since the last change than set for this bowl | Set by you |
+| Full litter change | More days since the last full change than you set | Set by you |
+| Medicine, eye drops, deworming | By the health plan. Once more after 30 minutes if still pending | Set by you (from the vet's prescription) |
+| Teeth, ears, baths and so on | Longer since last done than the interval you set | Set by you |
+| Vaccines, checkups | 7 days and 1 day before the due date | You set the date. The days in advance are design parameters |
+| Follow-up visit | 1 day before the follow-up date | Design parameter |
+| Food transition | At the first meal of each day during the transition, with that day's share | See "Standards and sources" |
+| Stock | Earliest run-out ≤ delivery days, or about to expire | You set the delivery days, 5 by default |
+| Reinstall the app | On the 6th day after installing with Xcode, a reminder to install it again | Without a paid developer account, an installed app stops opening after 7 days |
 
-紧急提示发给全家，不受免打扰影响；文案只说观察到的事实和「请联系兽医」，不做诊断。「不排便」只在最近 7 天每天都有便便记录、且这只猫有自己的猫砂记录时启用，避免「只是忘了记」的误报。
+### Urgent alerts: shown as soon as they are found
 
-### 连续变差（设计参数）
+The check itself takes no time. The difference is only in when something is "found":
 
-没有找到两个权威来源给出的标准界限，所以和猫自己的基线比；在保存相关记录时立即判断，文案是「留意一下，持续的话问问兽医」：
+- **Found through input:** difficulty urinating, continued decline and so on. The alert appears on your phone the moment you save the record. Your family's phones find it at the next sync and show a local notification at once.
+- **Found through time:** "24 hours without eating at all" and "48 hours without poop" only become true as time passes, and no input can trigger them. So with every new meal or poop record, each phone schedules a local notification at "last ate + 24 hours" and "last poop + 48 hours", and moves it when there is a new record. If it is not moved in time, it rings.
+- **Wording for alerts found through time:** the phone may not have synced a family member's record yet, so it says "There is no record of Mikan eating in the last 24 hours on this phone. A family member may have recorded it, please tap to check. If it really has not eaten, contact a vet". "No poop" works the same way. Tapping syncs first, and if there is a record, it shows who made it and when, and removes the alert. Urgent alerts found through input do not carry this note.
+- **When the cat was not fed:** recording "not fed" does not delay the 24-hour alert. If every meal in those 24 hours was marked "not fed", the text becomes "Mikan has had no feeding record for 24 hours". If the reason is fasting required by the vet, it adds "If this is fasting your vet asked for, follow your vet's instructions". Eating by itself after coaxing counts as eating. Assisted food does not.
 
-- memo 里精神、食欲、排泄、玩耍任一项连续 2 天为「差」。
-- 日均进食热量连续 2 天低于自身过去 14 天均值的 70%；只算吃了多少已知的顿，一天里未知的顿超过一半时这一天不判断。
-- 粪便评分连续 2 次 ≥ 5（偏稀）或 = 1（偏硬）。
-- 尿团个数连续 2 天与自身 7 天均值相差超过 50%。
-- 饮水（只在填了量时判断）：全家日均与 14 天均值相差超过 50%，湿食量变化大时一并说明。
-- 玩耍投入度连续 3 天低于自身基线。
-- 毛球 7 天内 3 次以上（Cornell 认为每一两周吐一次毛球不少见，MSD 说毛球频繁应看兽医，但两者都没给具体次数）。
+| Alert | Trigger | Source |
+| --- | --- | --- |
+| Not eating at all | In the last 24 hours, every meal with a known amount had an eaten share close to 0, no treats were eaten (assisted food does not count as eating), and there was no meal with an unknown amount | Cornell: 24 hours without eating can seriously affect an adult cat's health; VCA, University of Illinois: several days without eating bring a risk of fatty liver |
+| Difficulty urinating | "Straining with no urine" or "many very small clumps" recorded | Cornell, MSD Veterinary Manual: urethral obstruction is an emergency, with higher risk for male cats |
+| No poop | More than 48 hours since the last poop record | VCA: contact a vet after 48–72 hours without a bowel movement; Vets Now: see a vet after 48 hours |
+| Blood in vomit | "Blood" ticked in a vomiting record | Cornell, MSD: vomiting with blood needs a vet promptly |
+| Frequent vomiting | Vomiting other than hairballs more than once in 7 days, or 3 or more times in 24 hours | Cornell: vomiting more than once a week should be examined; MSD: more than one or two times a day, or lasting over 1–2 days, needs a vet |
 
-几项同时变差时合并成一条，同一件事 24 小时内不重复提醒。
+Urgent alerts go to the whole family and ignore Do Not Disturb. The text only states what was observed and "please contact a vet", with no diagnosis. "No poop" is only active when poop was recorded on each of the last 7 days and the cat has its own litter records, to avoid false alerts when someone simply forgot to record.
 
-### 免打扰与发送规则
+### Continued decline (design parameters)
 
-- 免打扰默认关闭。你自己设的开饭、喂药时间和紧急提示始终按时响；打开免打扰只会把「补记」类（吃了多少、这一顿记了吗、铲屎、memo、库存）推到免打扰结束后。主要用处是按间隔喂饭时半夜不被补记提醒吵醒。
-- 补记类提醒默认全家的手机都响；每类提醒也可以改成只响主负责人的手机；每台手机只排响在自己身上的。
-- 服务器提供「提醒计划」接口：返回未来 7 天该响的提醒和每条的取消条件；手机每次同步后按它重排，iOS 对一个 app 最多保留 64 条待发本机通知，只排最近的 60 条。
-- 通知上可直接操作：开饭→按推荐记一顿；收碗→填剩余量；喂药→已喂；铲屎→打开记录页。
-- 用药剂次在服务器上唯一，按家庭时区的当地时间排。
-- 用户关掉通知权限或后台刷新时，今天页顶部常驻提示。
+No standard limits from two authoritative sources were found, so each cat is compared with its own baseline. The check runs when a related record is saved, and the text is "Keep an eye on this. If it continues, ask your vet":
 
-## 标准与出处
+- Any one of energy, appetite, litter box or play in the memo is "poor" 2 days in a row.
+- Daily calories below 70% of its own 14-day average 2 days in a row. Only meals with a known amount count, and a day with more than half its meals unknown is not judged.
+- Fecal score ≥ 5 (soft) or = 1 (hard) twice in a row.
+- Number of urine clumps differs from its own 7-day average by more than 50% 2 days in a row.
+- Water (only when amounts are entered): the household's daily average differs from the 14-day average by more than 50%, with a note when the amount of wet food changed a lot.
+- Average play engagement over the last 7 days below 70% of the 28 days before, and outside this cat's usual variation.
+- 3 or more hairballs in 7 days (Cornell considers a hairball every week or two not unusual, and MSD says frequent hairballs need a vet, but neither gives a number).
 
-app 里用到的每个标准数值都至少有两个独立来源（行业指南、兽医学院、兽医手册、同行评审期刊或头部宠物食品企业的兽医资料）。只有一个来源的，在下表标明，不自动使用。代码里所有标准值放在一个文件里，每项带出处链接，app 里点「依据」能看到。
+When several items get worse together, they are combined into one alert. The same thing is not repeated within 24 hours.
 
-| 标准 | 数值 | 来源 | 互证情况 |
+### Do Not Disturb and sending rules
+
+- Do Not Disturb is off by default. Feeding and medicine times you set and urgent alerts always ring on time. Turning it on only delays catch-up reminders (how much was eaten, was this meal recorded, litter box, memo, stock) and care such as teeth and baths until it ends. Its main use is to avoid being woken by catch-up reminders when feeding at intervals.
+- Catch-up reminders ring on every family member's phone by default. Each kind can also be set to ring only for chosen members. Each phone only schedules the ones meant for it.
+- The server has a "reminder plan" endpoint that returns the reminders due in the next 7 days and the cancel condition for each. The phone reschedules from it after every sync. iOS keeps at most 64 pending local notifications per app, so only the nearest 60 are scheduled.
+- Actions directly on the notification: feeding → record a meal as suggested; pickup → enter the leftover; medicine → given; litter box → open the record page.
+- Medicine doses are unique on the server and scheduled in the household's local time.
+- If the user turns off notification permission or background refresh, a note stays at the top of the Today page.
+
+## Standards and sources
+
+Every standard value used in the app has at least two independent sources (industry guidelines, veterinary schools, veterinary manuals, peer-reviewed journals, or veterinary material from leading pet food companies). Values with only one source are marked in the table below and not used automatically. In the code, all standard values live in one file with a source link for each, and can be seen in the app by tapping "Source".
+
+| Standard | Value | Source | Cross-check |
 | --- | --- | --- | --- |
-| 静息能量需求 RER | 70 × 体重(kg)^0.75 kcal/天 | AAHA 2021；Merck | 一致 |
-| 每日维持能量系数（绝育成年猫） | 1.2–1.4 × RER | AAHA：1.2–1.4；Merck：1.2 | 一致，取范围 |
-| 系数（未绝育成年猫） | 1.4–1.6 × RER | AAHA：1.4–1.6；Merck：1.4 | 一致，取范围 |
-| 系数（不爱动 / 易胖） | 1.0 × RER | AAHA；Merck | 一致 |
-| 系数（幼猫） | 2.5 × RER | AAHA；Merck | 一致，但 MVP 对幼猫仍要求兽医给量 |
-| 系数（减重） | 0.8 × 目标体重的 RER | 只有 AAHA | 单一来源，不自动用，减重量由兽医设定 |
-| 个体差异 | 可能比计算值多或少 30% | Merck；AAHA（按体重和体况调整） | 方向一致，界面只显示范围 |
-| 每日总水分（猫） | 约 50 mL/kg；或 80 × 体重(kg)^0.75 mL | Royal Canin Academy；Merck | 两种算法，4 kg 猫分别为 200 和 226 mL，取两者为范围 |
-| 完整营养食物 | 只配水就能维持健康的主食（総合栄養食 / complete and balanced） | ペットフード公正取引協議会 表示規約第 3 条；環境省 飼い主のためのペットフード・ガイドライン | 一致；一般食、副食、栄養補完食、おやつ都不算 |
-| 零食上限 | < 每日热量的 10% | WSAVA；VCA（其余 90% 来自完整均衡的主食） | 一致。環境省的指南写的是 20% 以内，取更严的 10% |
-| 换粮过渡 | 7 天：第 1–2 天新粮 25%，3–4 天 50%，5–6 天 75%，第 7 天 100% | Royal Canin；PetMD（7–10 天，比例相同） | 一致。AAHA 提到有的猫要更久，所以可以放慢 |
-| 开罐后冷藏期限 | 3 天 | Purina；PetMD；FDA（剩余罐头尽快冷藏，冰箱 ≤ 4°C） | 一致 |
-| 湿食放在碗里 | 约 1 小时后收掉 | Purina；PetMD | 一致 |
-| 冷冻罐头 | 会影响口感和质地，不建议连罐冷冻 | 只有 PetMD | 单一来源，只用于给解冻分份打标记；保存期限默认 3 天（设计参数），可调 |
-| 完全不吃 | 成年猫 24 小时即需重视 | Cornell；VCA（3–4 天厌食后常见脂肪肝）；伊利诺伊大学 | 方向一致，取最严的 24 小时 |
-| 尿道阻塞 | 用力、尿很少或没有尿是急症，公猫风险更高 | Cornell（完全阻塞后 24–48 小时内可能致命）；MSD | 一致 |
-| 排便频率 | 大多数猫约每天 1 次；48 小时未排便联系兽医 | VCA（48–72 小时）；Vets Now（48 小时） | 一致，取 48 小时 |
-| 呕吐 | 带血应尽快看兽医；每周超过 1 次，或一天多次、持续 1–2 天以上应看兽医 | Cornell；MSD | 带血一致；频率两家各给一个界限，方向一致，两个都用 |
-| 粪便评分 | Purina 1–7 分，2 分理想 | Purina 兽医评分表；Royal Canin 猫粪便评分表（另一套 1–5 分） | 两套行业量表方向一致，用公布了理想分的 Purina |
-| 玩具轮换 | 同一玩具反复玩会习惯化，轮换可恢复兴趣 | AAFP/ISFM 2013 指南；Hall 等 2002 | 一致 |
-| 少量多餐、觅食 | 鼓励少量多餐、益智喂食 | AAFP 2018 喂食共识；AAFP/ISFM 2013 指南 | 一致，用作喂饭计划的默认建议 |
-| 食物新奇性 | 反复吃同一种食物进食动机下降，新奇性会改变偏好 | Bradshaw 等 1996；Miyazaki 等 2026（经《Smithsonian》报道读到，原文待核对） | 方向一致，用作「饭也要冷却」的依据 |
+| Resting energy requirement (RER) | 70 × weight (kg)^0.75 kcal/day | AAHA 2021; Merck | Agree |
+| Daily maintenance factor (neutered adult cat) | 1.2–1.4 × RER | AAHA: 1.2–1.4; Merck: 1.2 | Agree, range used |
+| Factor (intact adult cat) | 1.4–1.6 × RER | AAHA: 1.4–1.6; Merck: 1.4 | Agree, range used |
+| Factor (inactive / prone to obesity) | 1.0 × RER | AAHA; Merck | Agree |
+| Factor (kitten) | 2.5 × RER | AAHA; Merck | Agree, but the MVP still asks for the vet's amount for kittens |
+| Factor (weight loss) | 0.8 × RER of target weight | AAHA only | Single source, not used automatically. The amount for weight loss is set by the vet |
+| Individual differences | May be 30% above or below the calculated value | Merck; AAHA (adjust by weight and body condition) | Same direction, the app only shows a range |
+| Total water per day (cat) | About 50 mL/kg, or 80 × weight (kg)^0.75 mL | Royal Canin Academy; Merck | Two methods giving 200 and 226 mL for a 4 kg cat, used as a range |
+| Complete food | A main food that keeps a pet healthy with only water added (総合栄養食 / complete and balanced) | ペットフード公正取引協議会 labelling rules, Article 3; 環境省 (Ministry of the Environment, Japan) pet food guidelines for owners | Agree. 一般食, 副食, 栄養補完食 and おやつ do not count |
+| Treat limit | < 10% of daily calories | WSAVA; VCA (the other 90% from a complete and balanced main food) | Agree. The Ministry of the Environment's guide says within 20%, and the stricter 10% is used |
+| Food transition | 7 days: 25% new food on days 1–2, 50% on days 3–4, 75% on days 5–6, 100% on day 7 | Royal Canin; PetMD (7–10 days, same shares) | Agree. AAHA mentions that some cats need longer, so it can be slowed down |
+| Fridge limit after opening a can | 3 days | Purina; PetMD; FDA (refrigerate leftovers promptly, fridge ≤ 4°C) | Agree |
+| Wet food in the bowl | Remove after about 1 hour | Purina; PetMD | Agree |
+| Freezing cans | Affects taste and texture. Freezing the can itself is not advised | PetMD only | Single source, only used to mark thawed portions. The storage limit is 3 days by default (design parameter), adjustable |
+| Not eating at all | Needs attention after 24 hours in adult cats | Cornell; VCA (fatty liver is common after 3–4 days without eating); University of Illinois | Same direction, the strictest 24 hours is used |
+| Urethral obstruction | Straining with little or no urine is an emergency, with higher risk for male cats | Cornell (can be fatal within 24–48 hours of complete obstruction); MSD | Agree |
+| Bowel movements | Most cats go about once a day. Contact a vet after 48 hours without one | VCA (48–72 hours); Vets Now (48 hours) | Agree, 48 hours used |
+| Vomiting | Blood needs a vet promptly. More than once a week, several times a day, or lasting over 1–2 days also needs a vet | Cornell; MSD | Agree on blood. For frequency each gives its own limit in the same direction, and both are used |
+| Fecal score | Purina 1–7, with 2 ideal | Purina veterinary chart; Royal Canin cat fecal chart (a separate 1–5 scale) | Both industry scales point the same way. Purina is used because it publishes an ideal score |
+| Toy rotation | Playing with the same toy repeatedly leads to habituation, and rotation restores interest | AAFP/ISFM 2013 guidelines; Hall et al. 2002 | Agree |
+| Small frequent meals, foraging | Small frequent meals and puzzle feeding are encouraged | AAFP 2018 feeding consensus; AAFP/ISFM 2013 guidelines | Agree, used as default advice for the feeding plan |
+| Food novelty | Motivation to eat falls with the same food, and novelty changes preference | Bradshaw et al. 1996; Takahashi et al. 2026 (abstract checked: intake falls when the same food is given repeatedly and recovers after a change; the interval in the experiment was 10 minutes) | Same direction, used as the basis for cooling down food too |
 
-### 热量和饮水的计算
+### Calculating calories and water
 
 ```latex
 \mathrm{RER} = 70 \times W_{\mathrm{kg}}^{0.75}, \qquad \mathrm{MER} = \mathrm{RER} \times k, \qquad \mathrm{grams} = \frac{\mathrm{MER}}{\mathrm{kcal\ per\ 100\,g}} \times 100
 ```
 
-例：4 kg 绝育成年猫，RER ≈ 198 kcal，每日 238–277 kcal；换成 380 kcal/100 g 的干粮是 63–73 g；总水分 200–226 mL（含食物里的水，吃湿食时按包装含水量扣掉）。界面只显示范围，旁边写「仅供参考，以兽医意见为准」。没有最近 30 天内的体重时不算；主粮没填热量时只显示 kcal。
+Example: a 4 kg neutered adult cat has an RER of ≈ 198 kcal and needs 238–277 kcal a day, which is 63–73 g of dry food at 380 kcal/100 g. Total water is 200–226 mL (including water in food; for wet food, subtract by the moisture on the package). The app only shows a range, with "For reference only, follow your vet's advice" next to it. Nothing is calculated without a weight from the last 30 days. If the main food has no calorie value, only kcal are shown.
 
-### 方法参考（不是标准）
+### Method references (not standards)
 
-偏好模型用的分数回归方法出自 Papke & Wooldridge 1996；可选的双碗对比参照宠物食品适口性测试的常用做法（例：Ilias 等 2022 用两碗法比较猫粮适口性）。推荐里的冷却时长、探索比例、时间衰减、「分不出」的界限都是设计参数，试用后按实际数据调整。
+The censored regression in the preference model comes from Tobin 1958. Thompson sampling for suggestions follows Russo et al. 2018. Using the absolute amount follows the one-bowl test in Aldrich & Koppel 2015. Not using eating speed follows Becques et al. 2014 (17 cats). The cooldown time, share of exploration, time decay and limits for "can't tell yet" in suggestions are design parameters, to be adjusted with real data after the trial.
 
-### 出处
+### Sources
 
 - AAHA 2021 Nutrition and Weight Management Guidelines, Box 1
 - Merck Veterinary Manual: Nutritional Requirements of Small Animals
@@ -452,7 +585,7 @@ app 里用到的每个标准数值都至少有两个独立来源（行业指南�
 - VCA: Will my cat’s diet be balanced with treats?
 - Royal Canin: How to transition your cat to a new diet
 - PetMD: How to switch cat food
-- AAHA: Tips and timelines（饲主用营养资料）
+- AAHA: Tips and timelines (nutrition material for owners)
 - Purina: How to store cat food
 - PetMD: How to store cat food
 - FDA: Proper storage of pet food and treats
@@ -467,230 +600,289 @@ app 里用到的每个标准数值都至少有两个独立来源（行业指南�
 - MSD Veterinary Manual: Vomiting in cats
 - Purina fecal scoring chart
 - Royal Canin cat fecal scoring chart
-- Ellis 等, AAFP and ISFM Feline Environmental Needs Guidelines, JFMS 2013;15:219–230
+- Ellis et al., AAFP and ISFM Feline Environmental Needs Guidelines, JFMS 2013;15:219–230
 - Hall, Bradshaw & Robinson, Object play in adult domestic cats, Applied Animal Behaviour Science 2002;79:263–271
 - AAFP 2018: How to Feed a Cat consensus statement
-- Bradshaw 等, Food selection by the domestic cat, Comp Biochem Physiol A 1996;114:205–209
-- Smithsonian 报道 Miyazaki 等 2026（Physiology & Behavior）
-- Papke & Wooldridge, Journal of Applied Econometrics 1996;11(6):619–632
-- Ilias 等, 猫粮适口性的两碗测试, Veterinary World 2022
-- Apple Developer: Choosing a membership（免费账号装的 app 7 天后失效）
+- Bradshaw et al., Food selection by the domestic cat, Comp Biochem Physiol A 1996;114:205–209
+- Takahashi et al., Olfactory habituation and dishabituation dynamically regulate feeding motivation in domestic cats, Physiology & Behavior 2026 (doi:10.1016/j.physbeh.2026.115328)
+- Tobin, Estimation of Relationships for Limited Dependent Variables, Econometrica 1958 (doi:10.2307/1907382)
+- Cragg, Some Statistical Models for Limited Dependent Variables with Application to the Demand for Durable Goods, Econometrica 1971 (doi:10.2307/1909582)
+- Russo et al., A Tutorial on Thompson Sampling, Foundations and Trends in Machine Learning 2018 (doi:10.1561/2200000070)
+- Aldrich & Koppel, Pet Food Palatability Evaluation, Animals 2015 (PMC4494336)
+- Apple Developer: Choosing a membership (apps installed with a free account stop working after 7 days)
 
-## 数据模型
+## Data model
 
-业务表都带 space\_id，按 stock\_manager 的 space\_scope 方式自动隔离；可删除的表沿用 Trashable；时间存 UTC。账号表留在 stock\_manager，新库只存 account\_id。
+Business tables carry space\_id and are isolated automatically the way stock\_manager's space\_scope does it. Tables with deletable records use Trashable. Times are stored in UTC. The accounts table stays in stock\_manager, and the new database only stores account\_id.
 
-| 表 | 关键字段 | 说明 |
+| Table | Key fields | Notes |
 | --- | --- | --- |
-| spaces / members / space\_invites | 结构同 stock\_manager，account\_id 指向共用账号 | 宠物家庭 |
-| household\_settings | timezone, day\_start\_hour（默认 4）, toppers\_count\_as\_treats（默认开）, 各项设计参数 | 一天的分界和家庭级设置 |
-| pets | name, species（默认 cat）, breed, sex, birth\_date, birth\_date\_estimated, neutered, clinic\_name, allergies, conditions, archived\_at | 多只猫 |
-| pet\_weights | pet\_id, measured\_at, weight\_g, method（direct / hold） | 体重；抱猫称重不存人的体重 |
-| feeding\_targets | pet\_id, source（calculated / vet）, kcal\_per\_day, water\_ml\_per\_day | 兽医设定覆盖计算值 |
-| products | kind（dry / wet / topper / treat / litter / toy / med / other）, brand, name, flavor, main\_ingredients（有序列表）, texture, completeness（complete / other）, net\_weight\_per\_unit\_g, kcal\_per\_100g, moisture\_pct, prescription, toy\_type, toy\_motion, needs\_human, med\_generic\_name, med\_strength, med\_form | 「同一款东西」，偏好挂在这里 |
-| meal\_slots | name, sort\_order, mode（fixed / interval）, fixed\_time, interval\_hours, after\_slot\_id, needs\_pickup, pickup\_minutes, default\_kind, active\_from, active\_to | 你命名的每一顿；改动按 active\_from 生效 |
-| meal\_slot\_overrides | slot\_id, date, due\_at, member\_id | 「下一顿改成 N 小时后」，只对这一次 |
-| slot\_tags | product\_id 或 product\_kind, slot\_id | 可吃的顿，product\_id 优先 |
-| items | product\_id, quantity\_value, quantity\_unit, price, currency, purchase\_date, unopened\_expiration\_date, opened\_date, opened\_shelf\_life\_days, current\_expiration\_date, location, toy\_state | 库存批次，沿用 stock\_manager |
-| can\_openings | item\_id, opened\_at, served\_g, fridge\_g, discarded\_g, member\_id | 一次开罐的分配 |
-| portions | opening\_id, item\_id, location（fridge / freezer）, weight\_g, stored\_at, expires\_at, thawed\_at, status（available / used / discarded） | 冷藏或冷冻的一份 |
-| meals | slot\_id, placed\_at, picked\_up\_at, leftover\_g, intake\_known, unknown\_reason（shared / plan\_only / leftover\_missing）, is\_extra, shared, transition\_id, manual\_tag, note, member\_id | 一顿饭 |
-| meal\_pets | meal\_id, pet\_id；同一只猫同一顿非加餐的记录唯一 | 防重复喂 |
-| meal\_components | meal\_id, role（main / topper）, item\_id, portion\_id, food\_text, given\_value, given\_unit, given\_g, kcal, leftover\_g（可空）, manual\_tag | 一顿里的每样 |
-| free\_bowls / free\_bowl\_events | bowl: name, pet\_ids, product\_id；event: bowl\_id, kind（refill / weigh）, grams, at, member\_id | 自助碗 |
-| diet\_transitions | pet\_id, from\_product\_id, to\_product\_id, start\_date, days, extra\_days, status | 换粮计划 |
-| treats | pet\_id, item\_id, quantity, unit, given\_g, kcal, given\_at, member\_id | 零食 |
-| play\_sessions | pet\_id, started\_at, duration\_min, note, member\_id | 一次玩耍 |
-| play\_session\_toys | session\_id, item\_id, engagement（0–3） | 每个玩具各自的投入度 |
-| eliminations | pet\_id（可空 = 共享）, kind（poop / pee）, occurred\_at, count, fecal\_score, clump\_size, flags, member\_id | 便便和尿团 |
-| vomits | pet\_id, occurred\_at, kind（hairball / food / liquid / other）, flags, related\_meal\_id, member\_id | 呕吐和毛球 |
-| bowls / water\_changes | bowl: name, is\_control, change\_every\_days；change: bowl\_id, changed\_at, added\_ml（可空）, remaining\_ml（可空）, member\_id | 换水；量选填 |
-| litter\_boxes / litter\_changes | box: name, product\_id, full\_change\_days；change: box\_id, changed\_at, used\_g, member\_id | 整盆换砂 |
-| daily\_memos | pet\_id, date（唯一）, energy, appetite, elimination, play（good / ok / bad）, text, member\_id | 每日 memo |
-| preference\_tags | pet\_id, product\_id, rating（love / ok / refuse）, note, rated\_at, member\_id | 手动标签，保留历史 |
-| preference\_prompts | pet\_id, meal\_id, product\_id, answer（love / ok / refuse / skipped）, asked\_at, member\_id | 收碗时的一问 |
-| palatability\_tests | pet\_id, product\_a\_id, product\_b\_id, given\_g\_each, left\_a\_g, left\_b\_g, a\_on\_left, started\_at, ended\_at | 双碗对比 |
-| preference\_estimates | pet\_id, subject\_type（food / topper / combo / ingredient / texture / toy / toy\_type）, subject\_id, estimate, std\_error, n, status（known / undetermined）, borrowed\_from, recent\_shift, computed\_at | 模型结果缓存 |
-| recommendation\_log | pet\_id, context（meal / play）, shown, reasons, chosen\_id, is\_retry, at | 用于冷却、再尝试计数和事后评估 |
-| vet\_visits | pet\_id, visited\_at, clinic, reason, diagnosis\_text, weight\_g, follow\_up\_date, cost, member\_id | 就诊记录 |
-| med\_schedules / med\_doses / med\_extra\_doses | 剂次 UNIQUE(schedule\_id, scheduled\_for)；schedule 可关联 visit\_id | 用药 |
-| photos | owner\_type, owner\_id, blob\_key, width, height, taken\_at | 所有记录通用的照片 |
-| device\_tokens | account\_id, apns\_token, app\_version（有开发者账号后启用） | 推送 |
-| reminders | kind, pet\_id, target\_ref, due\_at, status（pending / sent / cancelled）, dedupe\_key | 提醒计划和取消条件，手机据此排本机通知 |
-| alerts | pet\_id, kind, triggered\_at, details, acknowledged\_by | 健康提示记录 |
-| notification\_settings | quiet\_start, quiet\_end, per\_kind\_recipients, urgent\_bypass\_quiet, memo\_time, litter\_check\_time | 提醒设置 |
-| reports | pet\_id, kind（weekly / monthly / vet / csv）, range\_from, range\_to, locale, file\_key, expires\_at | 报告和导出 |
-| activity\_log / write\_receipts | 同 stock\_manager | 动态和幂等重试 |
+| spaces | kind (personal / shared), name, created\_by\_account\_id, remover\_account\_id, source\_space\_id (nullable, unique) | Personal spaces and households. source\_space\_id only notes which stock\_manager household it was imported from, to avoid opening it twice. Nothing is synced |
+| members | space\_id, account\_id, name, color, position, joined\_at, archived\_at | Members, same structure as stock\_manager, without a PIN |
+| space\_invites | space\_id, code\_hash (nullable), account\_id (nullable), invited\_by, status (pending / accepted / declined / cancelled), expires\_at | Two kinds: an 8-character code (valid 7 days, used once), or sent directly to an account |
+| shopping\_items | product\_id (nullable), name, quantity, unit, source (manual / forecast / retired\_toy), checked\_at, done\_at, member\_id | Shopping list, modelled on stock\_manager's restock |
+| household\_settings | timezone, day\_start\_hour (default 4), toppers\_count\_as\_treats (default on), use\_bowl\_tare (default off), design parameters | Day boundary and household settings |
+| pets | name, species (default cat), breed, sex, birth\_date, birth\_date\_estimated, neutered, clinic\_name, allergies, conditions, archived\_at | Several cats |
+| pet\_weights | pet\_id, measured\_at, weight\_g, method (direct / hold) | Weight. The person's weight is not stored |
+| feeding\_targets | pet\_id, source (calculated / vet), kcal\_per\_day, water\_ml\_per\_day | The vet's value overrides the calculated one |
+| products | kind (dry / wet / topper / treat / litter / toy / med / other), brand, name, flavor, main\_ingredients (list, unordered), texture, completeness (complete / other), net\_weight\_per\_unit\_g, kcal\_per\_100g, moisture\_pct, prescription, toy\_type, toy\_motion, needs\_human, med\_generic\_name, med\_strength, med\_form, lead\_time\_days (delivery days), target\_cover\_days (days to keep in stock) | "The same product". Preferences and stock forecasts attach here |
+| meal\_slots | name, sort\_order, mode (fixed / interval), fixed\_time, interval\_hours, after\_slot\_id, needs\_pickup, pickup\_minutes, default\_kind, active\_from, active\_to | The meals you named. Changes take effect from active\_from |
+| meal\_slot\_overrides | slot\_id, date, due\_at, member\_id | "Next meal in N hours", once only |
+| slot\_tags | product\_id or product\_kind, slot\_id | Allowed meals. product\_id wins |
+| items | product\_id, quantity\_value, quantity\_unit, price, currency, purchase\_date, purchase\_channel, unopened\_expiration\_date, opened\_date, opened\_shelf\_life\_days, current\_expiration\_date, location, toy\_state (in\_use / stored / retired), retired\_at, retire\_reason | Stock batches, from stock\_manager |
+| can\_openings | item\_id, opened\_at, served\_g, fridge\_g, discarded\_g, member\_id | How one opened can was split |
+| portions | opening\_id, item\_id, location (fridge / freezer), weight\_g, stored\_at, expires\_at, thawed\_at, status (available / used / discarded) | One chilled or frozen portion |
+| meals | slot\_id, placed\_at, picked\_up\_at, food\_bowl\_id, feeder\_id, given\_estimated, leftover\_g, leftover\_gross\_g (nullable), intake\_known, unknown\_reason (shared / plan\_only / leftover\_missing), is\_extra, shared, transition\_id, manual\_tag, note, member\_id | A meal |
+| meal\_pets | meal\_id, pet\_id, slot\_id, local\_date, is\_extra, dedupe\_key (nullable, unique) | Protection against feeding twice. local\_date is calculated from the boundary on write. dedupe\_key is made of pet, slot and local\_date, and is empty for extra meals, deleted meals and meals without a slot. SQLite and MySQL both allow several nulls |
+| meal\_skips | pet\_id, slot\_id, local\_date, reason (forgot / away / leftover / vet\_fasting / other), note, member\_id; unique per cat, slot and day | This meal was not fed. Void if fed later |
+| meal\_components | meal\_id, role (main / topper / entice), added\_at, before\_level (none / little / half / most, nullable), before\_leftover\_g (nullable), item\_id, portion\_id, food\_text, given\_value, given\_unit, given\_g, kcal, leftover\_g (nullable), manual\_tag | Each thing in a meal. entice was added later to coax, and before is the state before adding it |
+| food\_bowls | name, tare\_g | Empty bowl weight, used when "Weigh with the bowl" is on |
+| feeders | name, product\_id, portion\_g, portion\_source (manual / calibrated), slot\_portions | Automatic feeders. Grams per portion are a fixed estimate |
+| free\_bowls / free\_bowl\_events | bowl: name, pet\_ids, product\_id, food\_bowl\_id; event: bowl\_id, kind (refill / weigh), grams, gross\_g (nullable), at, member\_id | Free-feeding bowls |
+| diet\_transitions | pet\_id, from\_product\_id, to\_product\_id, start\_date, days, extra\_days, status | Transition plans |
+| treats | pet\_id, item\_id, quantity, unit, given\_g, kcal, given\_at, member\_id | Treats |
+| play\_sessions | pet\_id, started\_at, duration\_min, note, member\_id | One play |
+| play\_session\_toys | session\_id, item\_id, engagement (0–3) | Engagement for each toy |
+| eliminations | pet\_id (null = shared), outing\_id (nullable), kind (poop / pee), occurred\_at, count, fecal\_score, clump\_size, flags, member\_id | Poop and urine clumps |
+| vomits | pet\_id, occurred\_at, kind (hairball / food / liquid / other), flags, related\_meal\_id, member\_id | Vomiting and hairballs |
+| bowls / water\_changes | bowl: name, is\_control, change\_every\_days; change: bowl\_id, changed\_at, added\_ml (nullable), remaining\_ml (nullable), member\_id | Water changes. Amounts are optional |
+| litter\_boxes / litter\_changes | box: name, product\_id, full\_change\_days; change: box\_id, changed\_at, used\_g, member\_id | Full litter changes |
+| assisted\_intakes | pet\_id, kind (water / food), amount\_ml, amount\_g, kcal, method, reason, reaction, item\_id (nullable), given\_at, note, member\_id | Assisted water and food |
+| outings / outing\_pets | outing: kind (walk / vet / other), started\_at, ended\_at, duration\_min, distance\_m (nullable), memo, visit\_id (nullable), member\_id; pets: outing\_id, pet\_id | Outings |
+| daily\_memos | pet\_id, date (unique), energy, appetite, elimination, play (good / ok / bad), text, member\_id | Daily memo |
+| preference\_tags | pet\_id, product\_id, rating (love / ok / refuse), note, rated\_at, member\_id | Manual tags, with history |
+| preference\_estimates | pet\_id, subject\_type (food / topper / combo / ingredient / texture / toy / toy\_type), subject\_id, estimate, std\_error, n, level (like / maybe\_like / neutral / maybe\_dislike / dislike / undetermined / inseparable), borrowed\_from, recent\_shift, algo\_version, computed\_at | Results for cans, ingredients, toppers and toys |
+| meal\_assessments | pet\_id, meal\_id, expected\_kcal (grams when there are no calories), score, verdict (good / normal / finished\_normal / poor / untouched), food\_note, preliminary, algo\_version, computed\_at | Whether this meal went well, stored at pickup |
+| recommendation\_log | pet\_id, context (meal / play), shown, reasons, chosen\_id, is\_retry, at | For cooldown, counting retries and later evaluation |
+| vet\_visits | pet\_id, visited\_at, clinic, reason, diagnosis\_text, weight\_g, follow\_up\_date, cost, member\_id | Vet visits |
+| health\_plans | pet\_id, category (med / eye\_drop / deworm / vaccine / checkup / teeth / ear / bath / custom), name, mode (dose / interval / date), item\_id (nullable), dose, time\_rule, interval\_days, next\_due\_date, remind\_days\_before, grace\_minutes, starts\_on, ends\_on, visit\_id | Health plan, extended from the medicine plan |
+| health\_tasks | plan\_id, scheduled\_for, status (pending / done / skipped / missed), done\_at, item\_id, cost, clinic, visit\_id, note, member\_id; UNIQUE(plan\_id, scheduled\_for) | Each dose or care task, protected against duplicates |
+| health\_records | pet\_id, category, name, item\_id, dose, done\_at, cost, clinic, visit\_id, note, member\_id | Records without a plan and extra medicine |
+| photos | owner\_type, owner\_id, blob\_key, width, height, taken\_at, starred\_at (nullable), starred\_by | Photos and stars shared by all records |
+| device\_tokens | account\_id, apns\_token, app\_version (used once there is a developer account) | Push |
+| reminders | kind, pet\_id, target\_ref, due\_at, status (pending / sent / cancelled), dedupe\_key | Reminder plan and cancel conditions, used by phones to schedule local notifications |
+| alerts | pet\_id, kind, triggered\_at, details, acknowledged\_by | Health alert records |
+| notification\_settings | quiet\_start, quiet\_end, per\_kind\_recipients, urgent\_bypass\_quiet, memo\_time, litter\_check\_time | Reminder settings |
+| reports | pet\_id, kind (weekly / monthly / vet / csv), range\_from, range\_to, generated\_at, stale, revision, changes (time, reason, old and new values of each update), photo\_ids, locale, file\_key, expires\_at | Reports and exports |
+| activity\_log / write\_receipts | Same as stock\_manager | Activity feed and idempotent retries |
 
-## 主要 API
+## Main API
 
-风格沿用 stock\_manager：FastAPI、`/api/...` 前缀、所有写入接受 Idempotency-Key、改数量带 expected\_quantity。登录令牌由 stock\_manager 签发，本服务校验（见「仓库、账号与分工」）。
+The style follows stock\_manager: FastAPI, `/api/...` prefix, every write accepts an Idempotency-Key, and quantity changes carry expected\_quantity. Sign-in tokens are issued by stock\_manager and checked by this service (see "Repository, accounts and work split"). Except for paths starting with /api/spaces and /api/invitations, requests carry X-Space-Id to name the current space. Non-members get 404.
 
-| 方法 | 路径 | 用途 |
+DELETE in the table below moves records to "Recently deleted", where they can be restored. Stock that was deducted is added back.
+
+| Method | Path | Purpose |
 | --- | --- | --- |
-| GET / PUT | /api/household-settings | 时区、一天的分界、设计参数 |
-| POST | /api/onboarding | 新手引导一次提交猫、喂饭计划、常吃食物、提醒设置；跳过的项用默认值 |
-| GET / POST / PATCH | /api/pets、/api/pets/{id} | 猫档案，PATCH archived=true 归档 |
-| GET / POST | /api/pets/{id}/weights | 体重，支持抱猫称重（只存差值） |
-| GET / POST / PATCH | /api/products | 产品（粮、罐头、辅料、零食、玩具、药、猫砂），含主要成分、完整营养标示、可吃的顿 |
-| GET / POST / PATCH | /api/items | 库存批次，含价格；返回 days\_left、过期状态 |
-| POST | /api/items/{id}/open | 开罐：一次提交这顿、冷藏、冷冻几份、丢弃 |
-| GET / PATCH | /api/portions | 冷藏和冷冻分份；PATCH 解冻、丢弃；返回放了多久、赶不赶得上 |
-| GET / PUT | /api/meal-slots | 每一顿的名字、定时或间隔、收碗设置 |
-| POST / DELETE | /api/meal-slots/{id}/override | 「下一顿改成 N 小时后」，只对这一次 |
-| GET | /api/recommendations/meal?pet\_id=&slot\_id= | 这一顿推荐 3 个，含理由、要先吃的分份、换粮比例 |
-| GET / POST | /api/meals | 一顿饭（多只猫、多个组成）；POST 时扣库存；同一只猫这一顿已有记录时返回 409，带谁几点喂的；is\_extra=true 记成加餐 |
-| PATCH | /api/meals/{id} | 收碗、补填剩余量、打标签、回答收碗一问；补填不重复扣库存 |
-| DELETE | /api/meals/{id} | 撤销，库存加回 |
-| GET / POST | /api/free-bowls、/api/free-bowls/{id}/events | 自助碗、添粮和称重；GET 返回折算的吃掉量 |
-| GET / POST / PATCH | /api/diet-transitions | 换粮计划，PATCH 放慢或结束 |
-| GET / POST | /api/treats | 零食；返回当天零食和辅料占比 |
-| GET | /api/recommendations/play?pet\_id= | 今天玩什么，含理由 |
-| GET / POST / PATCH | /api/play-sessions | 玩耍记录，一次多个玩具、各自投入度 |
-| GET / POST / PATCH | /api/eliminations | 便便和尿团；带异常勾选时同步返回是否触发紧急提示 |
-| GET / POST / PATCH | /api/vomits | 呕吐和毛球；同步返回是否触发提示和关联的顿 |
-| GET / POST | /api/bowls、/api/water-changes | 换水记录；填了量时 GET 返回全家折算日均 |
-| GET / POST | /api/litter-boxes、/api/litter-changes | 整盆换砂 |
-| GET / PUT | /api/pets/{id}/memos/{date} | 每日 memo，自动带出当天汇总 |
-| GET / PUT | /api/pets/{id}/preferences | 手动标签和模型估计（含「还分不出」） |
-| GET | /api/pets/{id}/preference-insights | 「靠辅料才吃」「搭配不合」「吃腻了」「爱吃鱼类」「爱玩哪一类」等结论 |
-| GET / POST / PATCH | /api/palatability-tests | 双碗对比 |
-| GET / PUT | /api/pets/{id}/feeding-target、/api/pets/{id}/nutrition-estimate | 目标量和计算器 |
-| GET / POST / PATCH | /api/vet-visits | 就诊记录；可一次建用药计划 |
-| GET / POST / PATCH | /api/med-schedules、/api/doses/{id}/give、/skip、/undo、/api/extra-doses | 用药 |
-| POST / DELETE | /api/devices | 登记和注销 APNs 令牌（有开发者账号后启用） |
-| GET / PUT | /api/notification-settings | 免打扰、每类提醒发给谁、memo 和铲屎检查时间 |
-| GET / PATCH | /api/alerts | 健康提示列表，标记已看 |
-| GET | /api/reports?kind=weekly 或 monthly | 自动生成的周报和月报 |
-| GET | /api/spending?month= | 每月花费，分类汇总 |
-| POST | /api/pets/{id}/vet-reports | 就医 PDF |
-| POST | /api/exports/csv | 导出原始数据（每类记录一个 CSV，打包成 zip） |
-| GET | /api/reports/{id}/file | 下载 PDF 或 zip，过期 404 |
-| POST | /api/photos | 上传照片，返回 photo\_id，再挂到任意记录 |
+| GET / POST / PATCH | /api/spaces, /api/spaces/{id} | My personal space and households; create, rename |
+| GET | /api/spaces/import-candidates | My households in stock\_manager, each marked: can be opened / already joined / invited / opened by whom |
+| POST | /api/spaces/import | Takes the ticked household ids and opens them one by one; returns each result, never creating one that is already open |
+| GET | /api/spaces/{id}/invite-candidates | For an imported household, the stock\_manager members not yet in the pet app |
+| GET / POST / DELETE | /api/spaces/{id}/invites, /api/spaces/{id}/invites/{invite\_id} | Sent invitations; create a code or send to ticked members; withdraw |
+| POST | /api/spaces/join | Join with a code |
+| POST | /api/spaces/{id}/leave | Leave; the household is deleted when the last person leaves |
+| DELETE | /api/spaces/{id}/members/{member\_id} | Remove a member, only by the creator (or whoever took over); needs a confirmation signed by stock\_manager |
+| GET / POST | /api/invitations, /api/invitations/{id}/accept, /decline | Invitations I received; join or decline |
+| GET / PATCH | /api/members, /api/members/{id} | Members of the current space; change my own name and colour |
+| GET | /api/activity | Activity feed, paged |
+| GET / POST | /api/trash, /api/trash/{kind}/{id}/restore | Recently deleted; restore |
+| GET / POST / PATCH / DELETE | /api/shopping, /api/shopping/{id} | Shopping list; ticking also uses PATCH |
+| POST | /api/shopping/{id}/done | Bought, turned into a stock batch |
+| GET / PUT | /api/household-settings | Time zone, day boundary, design parameters |
+| POST | /api/onboarding | Submits cats, feeding plan, usual food and reminder settings at once; defaults for skipped items |
+| GET / POST / PATCH | /api/pets, /api/pets/{id} | Cat profiles; PATCH archived=true to archive |
+| GET / POST / PATCH / DELETE | /api/pets/{id}/weights | Weight, with weighing while holding the cat (only the difference is stored) |
+| GET / POST / PATCH / DELETE | /api/products | Products (food, cans, toppers, treats, toys, medicine, litter) with main ingredients, complete food label and allowed meals |
+| GET / POST / PATCH / DELETE | /api/items | Stock batches with price; returns expiry state |
+| GET | /api/stock-forecast | For each product and kind: about / earliest / latest days left, when to buy, how much, how many meals were not recorded; with too few records, days collected and about how many to go |
+| POST | /api/items/{id}/adjust | Stock count: counts as use, or thrown away or given away; carries expected\_quantity, a conflict returns 409 |
+| POST | /api/items/{id}/open | Open a can: this meal, fridge, frozen portions and thrown away, submitted together |
+| GET / PATCH | /api/portions | Chilled and frozen portions; PATCH to thaw or throw away; returns how long it has been stored and whether it can be used in time |
+| GET / PUT | /api/meal-slots | Name, fixed time or interval, and pickup settings of each meal |
+| POST / DELETE | /api/meal-slots/{id}/override | "Next meal in N hours", once only |
+| GET | /api/recommendations/meal?pet\_id=&slot\_id= | 3 suggestions for this meal with reasons, portions to use first and the transition share |
+| GET / POST | /api/meals, /api/meals/{id} | A meal (several cats, several components); POST deducts stock; returns 409 with who fed it and when if this cat already has this meal; is\_extra=true records an extra meal |
+| POST / DELETE | /api/meal-skips | Record "not fed" with a reason; undo |
+| POST / PATCH / DELETE | /api/meals/{id}/entices, /api/meals/{id}/entices/{entice\_id} | Coaxing: what was added, how much, how much was eaten before; deducts stock |
+| PATCH | /api/meals/{id} | Pick up, fill in the leftover, tag; filling in does not deduct stock again. After the leftover is entered, returns whether this meal went well |
+| DELETE | /api/meals/{id} | Undo, stock is added back |
+| GET / POST / PATCH / DELETE | /api/free-bowls, /api/free-bowls/{id}/events | Free-feeding bowls, refills and weighing; GET returns the calculated amount eaten |
+| GET / POST / PATCH / DELETE | /api/food-bowls, /api/feeders | Empty bowl weights; automatic feeders and grams per portion |
+| GET | /api/pets/{id}/meal-slot-stats | Which meal goes best: actual amount, eaten share, finish rate, change, and the result with the food effect removed (with the reason when it cannot be separated) |
+| GET / POST / PATCH / DELETE | /api/assisted-intakes | Assisted water and food |
+| GET / POST / PATCH / DELETE | /api/outings | Outings; poop and pee on the way can be submitted together |
+| GET | /api/toys/stats | Toy use, filtered by brand, type and shop |
+| GET / POST / PATCH / DELETE | /api/diet-transitions | Transition plans; PATCH to slow down or end |
+| GET / POST / PATCH / DELETE | /api/treats | Treats; returns the day's share of treats and toppers |
+| GET | /api/recommendations/play?pet\_id= | What to play with today, with reasons |
+| GET / POST / PATCH / DELETE | /api/play-sessions | Play records, several toys at once with their own engagement |
+| GET / POST / PATCH / DELETE | /api/eliminations | Poop and urine clumps; with abnormal signs, also returns whether an urgent alert is triggered |
+| GET / POST / PATCH / DELETE | /api/vomits | Vomiting and hairballs; also returns whether an alert is triggered and the linked meal |
+| GET / POST / PATCH / DELETE | /api/bowls, /api/water-changes | Water changes; when amounts are entered, GET returns the household's daily average |
+| GET / POST / PATCH / DELETE | /api/litter-boxes, /api/litter-changes | Full litter changes |
+| GET / PUT | /api/pets/{id}/memos/{date} | Daily memo, with the day's summary filled in |
+| GET / PUT | /api/pets/{id}/preferences | Manual tags and model estimates (including "can't tell yet") |
+| GET | /api/pets/{id}/food-analysis | The three analyses together: cans, ingredients, whether recent meals went well; returns progress when there is not enough data |
+| GET | /api/pets/{id}/preference-insights | Conclusions such as "only eats it with a topper", "do not go well together", "bored of it", "likes fish", "which kind it likes to play with" |
+| GET / PUT | /api/pets/{id}/feeding-target, /api/pets/{id}/nutrition-estimate | Target amount and calculator |
+| GET / POST / PATCH / DELETE | /api/vet-visits | Vet visits; can create a health plan at once |
+| GET / POST / PATCH / DELETE | /api/health-plans, /api/health-tasks/{id}/done, /skip, /undo, /api/health-records | Health plan: medicine, deworming, vaccines, checkups and care; completing twice returns 409 |
+| POST / DELETE | /api/devices | Register and remove APNs tokens (used once there is a developer account) |
+| GET / PUT | /api/notification-settings | Do Not Disturb, who gets each kind of reminder, memo and litter check times |
+| GET / PATCH | /api/alerts | List of health alerts, mark as seen |
+| GET | /api/reports?kind=weekly or monthly | Automatic weekly and monthly reports |
+| GET | /api/spending?month= | Monthly spending by category |
+| POST | /api/pets/{id}/vet-reports | Vet PDF |
+| POST | /api/exports/csv | Export raw data (one CSV per kind of record, packed as a zip) |
+| GET | /api/reports/{id}/file | Download the PDF or zip, 404 after it expires |
+| GET / POST / DELETE | /api/photos, /api/photos/{id}, /api/photos/{id}/image | Upload a photo and get a photo\_id to attach to any record; fetch the image; delete |
+| PUT / DELETE | /api/photos/{id}/star | Star and unstar |
 
-另有 GET /api/reminder-plan：返回当前成员未来 7 天该响的提醒（开饭、收碗、补记、自助碗称重、喂药、复诊、换水、整盆换砂、换粮、冷藏和冷冻分份、「24 小时不吃」「48 小时没排便」的到点时间、重新安装 app）和每条的取消条件，手机每次同步后据此重排本机通知。后台任务：每晚 3 点重算偏好模型；每周日 21:00、每月最后一天 21:00 生成报告（时间是设计参数）。
+There is also GET /api/reminder-plan: it returns the current member's reminders for the next 7 days (feeding, pickup, catch-up, weighing free-feeding bowls, health plan, follow-up visits, water changes, full litter changes, transition, chilled and frozen portions, the times for "24 hours without eating" and "48 hours without poop", reinstalling the app) with the cancel condition for each, and the phone reschedules its local notifications from it after every sync. Background jobs run by each household's time zone and day boundary: at the boundary, the preference model is recalculated first, and if a week (Sunday) or month has just ended, the report is made next, so it covers the whole period and uses the latest model results.
 
-## 页面与流程
+## Screens and flows
 
-底部 5 个标签：今天、猫、库存、报告、设置；中间一个大的「+」按钮弹出记录菜单。最常用的「记一顿饭」「收碗」「铲屎」都要在三步内完成，并且能从通知直接进入。
+Five tabs at the bottom: Today, Cats, Stock, Reports, Settings. A large "+" button in the middle opens the record menu. The most common actions, "record a meal", "pick up" and "clean the litter box", take no more than three steps and can be opened directly from a notification.
 
-| 页面 | 内容 | 主要操作 |
+| Screen | Content | Main actions |
 | --- | --- | --- |
-| 新手引导 | 见 F1：猫 → 喂饭方式 → 常吃的食物 → 提醒发给谁 → memo 和铲屎检查时间 → 允许通知 | 每步可跳过 |
-| 今天 | 顶部是健康提示和「下一件事」卡片（如「午饭 12:00，推荐冷冻的鸡肉罐，这份已冻了 2 天」）；下面是每只猫当天的时间线：饭、零食、玩、便便、尿团、呕吐、药、memo 是否已记 | 点卡片直接记；「下一顿改成 N 小时后」；点时间线上的一项修改 |
-| 记录菜单（+） | 一顿饭、开罐、自助碗、零食、玩、铲屎、呕吐、换水、换砂、体重、memo、喂药、就诊 | 每项都可加照片 |
-| 一顿饭 | 选猫（可多选）→ 推荐列表（带理由和换粮比例）或自己选 → 加辅料 → 每样的量（默认上次的量）→ 拍照 → 放饭 | 保存后开始收碗倒计时；已喂过时选「取消」或「记成加餐」 |
-| 收碗 | 显示给了什么、多少 → 输入剩余重量（整顿或分开）→ 只对「还分不出」的食物问爱吃 / 一般 / 不爱 → 可拍剩饭照 | 从「收碗」通知一键进入 |
-| 开罐 | 选罐头 → 拖动分配：这顿 / 冷藏 / 冷冻几份 → 保存 | 开罐后可直接接着记这一顿 |
-| 玩 | 「今天玩什么」3 个推荐 → 选一个或几个玩具 → 计时或输入时长 → 每个玩具各打投入度 | 玩完弹出一句类型建议 |
-| 铲屎 | 便便：几坨 + 粪便评分示意图；尿团：个数 + 大小；异常勾选 | 勾选紧急项时立即显示提示 |
-| 每日 memo | 四项三档 + 当天自动汇总 + 文字 + 照片 | 从 memo 通知进入 |
-| 猫 | 档案、体重曲线、偏好（饭 / 辅料 / 成分 / 玩具 / 类型结论，分不出的单列）、换粮计划、用药计划、就诊记录、计算器、就医导出 | 改标签、做双碗对比、设目标量、导出 PDF |
-| 库存 | 分类：粮 / 罐头 / 辅料 / 零食 / 玩具 / 药 / 猫砂 / 用品；顶部单列「冷藏和冷冻分份」（带放了几天）；购物清单入口 | 新增（含主要成分、完整营养、价格）、开封、改数量、打可吃的顿 |
-| 报告 | 周报和月报列表、每月花费、健康提示历史 | 打开、分享、导出 CSV |
-| 设置 | 家庭成员、每一顿的定义、一天从几点开始、自助碗、水碗、猫砂盆、提醒和免打扰、设计参数、语言、最近删除 | — |
+| Onboarding | See F0 and F1: choose households → invite members → cats → feeding → usual food → who gets reminders → memo and litter check times → allow notifications | Every step can be skipped |
+| Today | Health alerts and a "next up" card at the top (such as "Lunch 12:00, suggesting the frozen chicken can, frozen for 2 days"); below it each cat's timeline for the day: meals, treats, play, poop, urine clumps, vomiting, outings, assisted water and food, health plan, whether the memo is written | Tap a card to record; "Next meal in N hours"; tap an item in the timeline to edit |
+| Record menu (+) | Meal, extra meal, open a can, free-feeding bowl, treat, play, litter box, vomiting, water change, litter change, weight, memo, health plan, assisted water and food, outing, vet visit | Photos can be added to every one |
+| Meal | Choose cats (one or more) → suggestions (with reasons and transition share) or choose yourself → add toppers → amount of each (last amount by default) → photo → serve | The pickup countdown starts on save. If already fed, choose "Cancel" or "Record as extra meal" |
+| Coaxing | On the Today page, tap "Add something to coax" on the current meal → choose what was added (last one by default) → how much was eaten before | How much was eaten can be skipped. The pickup countdown does not change |
+| Pickup | Shows what was served and how much → enter the leftover (whole or separate; the total with the bowl when "Weigh with the bowl" is on) → shows whether this meal went well with one sentence → optional photo of the leftovers | Opened in one tap from the pickup notification |
+| Open a can | Choose a can → drag to split: this meal / fridge / frozen portions → save | A meal can be recorded right after opening |
+| Play | 3 suggestions for today → choose one or more toys → time it or enter the duration → engagement for each toy | One sentence of advice on types afterwards |
+| Litter box | Poop: pieces + fecal score pictures; urine clumps: number + size; abnormal signs | Ticking an urgent item shows the alert at once |
+| Health plan | Items due and coming up by date; history of each item | Done, skip, record late, change the plan |
+| Outing | Start / end, or add the times later → poop and pee on the way → distance, memo, photos | Records on the way sync to the litter box records |
+| Daily memo | Four items with three levels + the day's automatic summary + text + photos | Opened from the memo notification |
+| Cats | Profile, weight curve, preferences (food / toppers / ingredients / toys / type conclusions, with "can't tell yet" listed separately), which meal goes best, transition plan, health plan, vet visits, calculator, vet export | Change tags, set targets, export PDF |
+| Stock | Categories: food / cans / toppers / treats / toys / medicine / litter / supplies; "Chilled and frozen portions" listed separately at the top (with days stored); entry to the shopping list | Add (with main ingredients, complete food, price), open, change quantity, set allowed meals; for toys, see use, filter by brand, retire |
+| Reports | List of weekly and monthly reports ("updated" mark on changed ones), monthly spending, health alert history | Open, share, export CSV |
+| Settings | Switch space, members and invitations, import households from stock\_manager, definition of each meal, when the day starts, automatic feeders, free-feeding bowls, bowl weights, water bowls, litter boxes, reminders and Do Not Disturb, design parameters, language, recently deleted | — |
 
-第一次使用走新手引导（F1）；用 stock\_manager 账号登录后就进入引导，引导结束到今天页。
+First use goes through onboarding (F1): it starts after signing in with a stock\_manager account and ends on the Today page.
 
-## 周报、月报与就医导出
+## Weekly, monthly and vet reports
 
-两类报告分开：周报和月报自动生成，写给家里人看，包含偏好和建议；就医 PDF 由你手动导出，写给兽医看，只列事实。
+The two kinds are separate. Weekly and monthly reports are made automatically for the family, with preferences and advice. The vet PDF is exported by hand for the vet and only lists facts.
 
-|  | 周报 / 月报 | 就医 PDF |
+|  | Weekly / monthly report | Vet PDF |
 | --- | --- | --- |
-| 谁触发 | 服务器定时生成（默认周日 21:00、月末 21:00），手机在同一时间响一条本机通知 | 你在猫的页面手动导出 |
-| 时间范围 | 上周一到周日 / 上个月 | 自选，默认近 30 天 |
-| 形式 | app 内页面，可另存 PDF | A4 PDF，最多 3 页 |
-| 语言 | 跟 app 语言 | 默认跟随 app 语言，PDF 预览页可直接切换中 / 日 / 英 |
-| 含偏好和建议 | 含 | 不含 |
+| Who triggers it | The server, at the day boundary after a week or month ends (by default 4 a.m. on Monday and on the 1st); the phone shows a local notification at 10:00 that day (design parameter) | You export it on the cat page |
+| Period | The week (Monday to Sunday) / month that just ended, starting and ending at the day boundary | Your choice, last 30 days by default |
+| Form | A page in the app, can be saved as PDF | A4 PDF, up to 3 pages |
+| Language | App language | App language by default, can be switched between Chinese / Japanese / English on the PDF preview page |
+| Preferences and advice | Included | Not included |
 
-### 周报和月报内容
+If records from the period are added or changed after the report is made (a memo written the next morning, or offline records sent later), the report is marked as needing an update and is made again the next time it is opened. Updates must be visible and never silent:
 
-1. 一句话总结：如「这周吃得比上周多 6%，便便正常，玩得少了」。
-2. 吃：日均热量和目标范围、吃掉比例趋势、最爱和最不爱的 3 样（带辅料结论）、爱吃的成分、还分不出的食物、零食和辅料占比、开罐后丢弃了多少克。
-3. 玩：次数、总时长、投入度趋势、最爱的类型、下周建议轮换的玩具。
-4. 排泄和呕吐：便便次数和评分分布、尿团个数和自身基线对比、呕吐和毛球次数。
-5. 水和体重：换水是否按时；填了量时加全家日均饮水；体重变化。
-6. 状态：memo 四项的分布、本期健康提示和连续变差记录、用药按时率、本期就诊。
-7. 照片：本期你标了星的照片，最多 6 张。
-8. 下期要买：按消耗预测会用完的东西。
+- The report list shows "updated". Inside, a line stays at the top, such as "Updated 12/28 14:20: 2 meals and 1 memo added". Tapping it shows who added them.
+- Changed numbers show the old value next to them, such as "218 kcal a day (was 210)". If the summary sentence or a conclusion changed, the old one is shown too.
+- This note is kept and visible to the whole family, listing every update. A change that affects nothing in the content does not count as an update.
+- Updates are calculated only from records before the end of the period, so later data never changes an old report. A saved PDF states when it was made and which version it is.
 
-月报另加与上月的对比、偏好的变化（如「鸡肉罐从爱吃变成一般」）和每月花费（F19）。数据不足的部分写「本期记录不足」，不硬算。
+### Content of weekly and monthly reports
 
-### 就医 PDF 内容
+1. One-sentence summary, such as "Ate 6% more than last week, poop normal, played less".
+2. Eating: daily calories and target range, trend of the eaten share, the 3 most and least liked (with topper conclusions), which meal goes best, meals not fed and why, number of meals needing coaxing compared with the previous period, the coaxing that worked best, favourite ingredients, food that can't be told apart yet, share of treats and toppers, grams thrown away after opening cans.
+3. Play: number, total time, engagement trend, favourite type, toys to rotate in next week.
+4. Litter box and vomiting: number of poops and score distribution, number of urine clumps against its own baseline, number of vomits and hairballs.
+5. Water and weight: whether water was changed on time; with amounts, the household's daily average; change in weight.
+6. Condition: distribution of the four memo items, health alerts and continued decline in this period, share of medicine given on time, health plan completion, assisted water and food, vet visits, number and length of outings.
+7. Photos: up to 6 starred photos from the period, the most recent ones if there are more. If none are starred, up to 6 are chosen at random from the period and then fixed, so they do not change every time. Random choice leaves out photos of the litter box, vomiting, vet visits and the health plan. The section is hidden only when there are no usable photos.
+8. What to buy next: from the stock forecast, what may run out before the end of the next period (by the earliest day) and suggested amounts.
 
-1. 抬头：猫名、品种、性别、年龄、绝育、过敏和慢性病、报告期间、生成时间；默认不含主人电话和地址。
-2. 要点：体重变化、日均进食与目标、排便和尿团频率、呕吐次数、用药按时率、期间的健康提示。
-3. 进食：按天的热量柱状图（带目标线，吃了多少未知的天标出来）、当前主食和辅料名称及热量、换粮记录、零食和辅料占比、吃得明显少的日子。
-4. 排泄和呕吐：每天便便次数和评分、尿团个数和大小、呕吐的时间和类型、所有异常勾选的日期和内容。
-5. 饮水：只在填了量时出现，写全家折算日均和湿食含水，并注明不是单只猫的量。
-6. 用药和就诊：每个药的剂量、频率、起止、应喂 / 已喂 / 跳过 / 漏服、额外用药和过期批次；近期就诊的日期、医院和诊断。
-7. 备注：memo 里的文字和各记录备注，按时间排列；可选附上你勾选的照片（如异常便便或呕吐物的照片）。
-8. 页脚：「本文档由主人用 app 记录生成，数据未经医学核实。」
+The monthly report also has a comparison with the previous month, changes in preference (such as "chicken can went from likes to neutral") and monthly spending (F19). Parts without enough data say "Not enough records this period". Nothing is forced.
 
-技术上两类都在服务器用 HTML 模板生成（建议 WeasyPrint，嵌入 Noto Sans CJK）；PDF 文件 24 小时后从服务器删除，可重新生成。
+### Content of the vet PDF
 
-另外可以在报告页导出 CSV 原始数据：选时间范围，每类记录（饭、零食、玩耍、排泄、呕吐、换水、memo、体重、用药、就诊、库存和花费）一个文件，打包成 zip，用 UTF-8 带 BOM，Excel 直接打开不乱码。不含照片，同样 24 小时后删除。
+1. Header: cat's name, breed, sex, age, neutered or not, allergies and chronic illnesses, report period, time made. The owner's phone number and address are not included by default.
+2. Key points: change in weight, daily intake against target, frequency of poop and urine clumps, number of vomits, share of medicine given on time, health alerts in the period.
+3. Eating: daily calorie bars (with a target line, and days with unknown amounts marked), names and calories of current main food and toppers, transitions, share of treats and toppers, days of clearly lower intake, meals not fed, number of meals needing coaxing.
+4. Litter box and vomiting: poops per day and scores, number and size of urine clumps, time and type of vomiting, dates and details of all abnormal signs.
+5. Water: shown only when amounts were entered, with the household's daily average and water in wet food, noting that it is not for a single cat. Assisted water and food are listed separately: date, number of times, daily total, method and reaction, whenever there are records.
+6. Medicine and visits: dose, frequency, start and end, due / given / skipped / missed for each medicine, extra medicine and expired batches; date, clinic and diagnosis of recent visits; last and next dates of vaccines, deworming and checkups.
+7. Notes: text from memos and notes on records, in time order. Photos you tick can be attached (such as abnormal poop or vomit).
+8. Footer: "This document was generated from records the owner made in the app. The data has not been medically verified."
 
-## 仓库、账号与分工
+Technically both are made on the server from HTML templates (WeasyPrint suggested, with embedded Noto Sans CJK). PDF files are deleted from the server after 24 hours and can be made again.
 
-### 新仓库
+Raw data can also be exported as CSV on the Reports page: choose a period, one file per kind of record (meals, treats, play, litter box, vomiting, water changes, assisted water and food, memo, weight, health plan, vet visits, outings, stock and spending), packed as a zip, in UTF-8 with BOM so Excel opens it correctly. Photos are not included, and it is also deleted after 24 hours.
 
-新仓库（工程名 pet\_manager，等你说可以了再建）从 stock\_manager 拷贝这些已有测试的模块，之后各自演进：家庭空间和成员（space\_services、space\_scope、members）、库存批次和单位（items、quantity.py、check\_expected\_quantity）、幂等重试（idempotency.py）、购物清单、动态和最近删除、照片上传、三语言、部署（Dockerfile、Caddyfile、alembic）；iOS 的网络层和写入队列（Networking、Store+Sync）。账号模块不拷，直接用 stock\_manager 的。两边都修的 bug 要改两次，在 issue 里互相标注。
+## Repository, accounts and work split
 
-CI 和 stock\_manager 一样跑 SQLite 和 MySQL 8.4 两套测试；部署在你的服务器上，另起一个子域名和独立的数据库。
+### The new repository
 
-### 共用账号怎么做
+The new repository (project name pet\_manager, already created) copies these tested modules from the latest main of stock\_manager on GitHub, and they develop separately afterwards: household spaces and members (space\_services, space\_scope, members), stock batches and units (items, quantity.py, check\_expected\_quantity), idempotent retries (idempotency.py), shopping list, activity feed and recently deleted, photo upload, three languages, deployment (Dockerfile, Caddyfile, alembic); and the iOS network layer and write queue (Networking, Store+Sync). The accounts module is not copied. stock\_manager's is used directly. Bugs fixed in both have to be changed twice, with issues linked to each other.
 
-- 登录、注册、改密码、邮箱验证都走 stock\_manager 现有的 /api/auth 和 /api/account；新 app 里的登录页直接调它，拿到会话令牌。
-- 宠物后端收到请求时，用同一个令牌调 stock\_manager 的 GET /api/account 校验，结果按令牌哈希缓存 60 秒；两个服务不共用数据库。
-- 宠物家庭在新 app 里单独建，不和食材家庭共用。
-- 账号在 stock\_manager 被删除后，宠物后端下次校验失败即登出；每晚清理已不存在账号的数据。
-- v0.2：两个 app 在同一个 Apple 开发者团队下时可以用共享钥匙串，已登录 stock\_manager 的手机打开新 app 不用再输密码。
+CI runs both SQLite and MySQL 8.4 tests like stock\_manager. It is deployed on our own server with a separate subdomain and database.
 
-### 分工
+### How shared accounts work
 
-| 工作 | 你（后端） | 搭档（iOS） |
+- Sign-in, registration, password changes and email verification all use stock\_manager's existing /api/auth and /api/account. The new app's sign-in page calls them directly and gets a session token.
+- When the pet backend receives a request, it checks the same token with stock\_manager's GET /api/account and caches the result by token hash for 60 seconds. The two services do not share a database.
+- Households can be imported from stock\_manager but are stored as two copies that are not synced afterwards (see F0).
+- After an account is deleted in stock\_manager, the next check by the pet backend fails and the user is signed out. Deleting an account is different from linking households: once the account is gone, that person's membership in the pet app is cleared too.
+- GET /api/account cannot be used to clean up data of deleted accounts: a deleted account, an expired session and an invalid token all return the same 401 session\_invalid. stock\_manager needs an endpoint only for the pet backend (with its own service key, not public) that takes a batch of account\_id values and returns which still exist. It is called once a night. Data is cleaned up only when the endpoint clearly says the account does not exist. On a failed request, timeout or 401, nothing is deleted.
+- stock\_manager needs three new endpoints, and one existing endpoint is used as it is:
+
+| Method | Path (stock\_manager) | Purpose | Status |
+| --- | --- | --- | --- |
+| GET | /api/spaces | Households the user belongs to: id, kind, name, number of people. Uses the user's own token | Exists |
+| GET | /api/spaces/{id}/members | Members of this household with an account: account\_id, name, colour. Uses the user's own token, returns 404 to non-members, never returns email addresses | **New**. The existing /api/members does not return account\_id, so invitations cannot be sent to the right person |
+| POST | /api/account/confirmations | Checks the password before removing a member: the app sends the auth\_key derived from the password and the action (which member of which space to remove) and gets a signed confirmation, valid for 5 minutes and for this action only. The existing limit on password confirmations applies. The pet backend checks the signature, account and action with the service key | **New** |
+| POST | /api/internal/accounts/exists | Takes a batch of account\_id values and returns those that still exist. Uses the service key, not public | **New** |
+
+- v0.2: when both apps are under the same Apple developer team, a shared keychain can be used, so a phone signed in to stock\_manager does not need the password again in the new app.
+
+### Work split
+
+| Work | Backend | iOS |
 | --- | --- | --- |
-| 接口 | 每个里程碑先出 OpenAPI，两人确认后再写 | 按 OpenAPI 写模型和请求 |
-| 新手引导和设置 | onboarding 接口、家庭设置（一天的分界、设计参数）、每一顿的定义 | 引导流程、设置页 |
-| 记录 | 表、API、扣库存、开罐分配、自助碗折算、换粮比例、防重复喂、照片存储 | 今天页、记录菜单、各记录页（含呕吐、就诊、换砂）、拍照和后台上传、离线队列 |
-| 提醒 | 提醒计划接口、健康提示规则、去重；有开发者账号后加 APNs 发送 | 按提醒计划排本机通知、后台刷新、通知上的操作按钮、提醒设置 |
-| 偏好与推荐 | 模型（含成分分层和「还分不出」）、每晚重算、推荐接口和理由文案、双碗对比计算 | 推荐列表、偏好页、收碗一问、双碗对比流程 |
-| 报告与导出 | 周报月报数据和 PDF、就医 PDF、每月花费、CSV 导出 | 报告页、花费页、分享 |
-| 标准 | 标准值文件（每项带出处） | 「依据」弹窗 |
+| API | OpenAPI first for each milestone, written after both sides confirm | Models and requests from the OpenAPI |
+| Onboarding and settings | Onboarding endpoint, household settings (day boundary, design parameters), definition of each meal | Onboarding flow, settings pages |
+| Records | Tables, API, stock deduction, splitting cans, calculations for free-feeding bowls and feeders, bowl weight, transition share, protection against feeding twice, health plan, outings, assisted water and food, photo storage | Today page, record menu, record pages (including vomiting, vet visits, litter changes, health plan, outings, assisted water and food), camera and background upload, offline queue |
+| Reminders | Reminder plan endpoint, health alert rules, deduplication; APNs sending once there is a developer account | Scheduling local notifications from the plan, background refresh, notification actions, reminder settings |
+| Preferences and suggestions | The three analyses (cans, ingredients, whether this meal went well), which meal goes best, automatic recalculation after pickup, suggestion endpoints and reason texts | Suggestion list, preference page, rating after pickup |
+| Reports and export | Weekly and monthly data and PDFs, vet PDF, monthly spending, CSV export | Report pages, spending page, sharing |
+| Standards | File of standard values (each with its source) | "Source" pop-up |
 
-### 里程碑
+### Milestones
 
-1. M0 骨架：新仓库、拷贝模块、账号校验、家庭、家庭设置、CI、子域名部署。
-2. M1 记录：新手引导、猫、库存（成分、完整营养、价格）、开罐与分份、喂饭计划、一顿饭、自助碗、零食、换粮、玩、排泄、呕吐、换水、换砂、memo、照片、用药、就诊。
-3. M2 提醒：开饭（定时、间隔、临时改）、收碗、未记录、分份放久、复诊、换水换砂、重装 app、紧急提示、连续变差（本机通知）。
-4. M3 偏好与推荐：模型、成分分层、还分不出时的处理、冷却、再尝试、类型总结、双碗对比。
-5. M4 报告：周报、月报、就医 PDF、每月花费、CSV 导出。
+1. M0 Skeleton: new repository, copied modules, account checks, the three new stock\_manager endpoints (household members, password confirmation, whether an account exists), personal spaces and households, import and invitations, household settings, CI, subdomain deployment.
+2. M1 Records: onboarding, cats, stock (ingredients, complete food, price), opening cans and portions, feeding plan, meals, extra meals, automatic feeders, free-feeding bowls, bowl weight, treats, transitions, play, retiring toys and toy use, litter box, vomiting, water changes, litter changes, assisted water and food, outings, memo, photos and stars, vet visits; the whole health plan (plans, records and reminders), so the reminder plan endpoint and the basics of local notifications are also built here.
+3. M2 Other reminders: feeding (fixed, interval, one-time change), pickup, not recorded, portions kept long, follow-up visits, water and litter changes, reinstalling the app, urgent alerts, continued decline (local notifications).
+4. M3 Preferences and suggestions: the three analyses (which cans it likes, which ingredients it likes, whether this meal went well), which meal goes best, cooldown, retries, type summary.
+5. M4 Reports: weekly, monthly, vet PDF, monthly spending, CSV export.
 
-每个里程碑完成后用 Xcode 装到你们两人的手机上试用一周，再开下一个。没有付费开发者账号时，这样装的 app 7 天后会失效，要重新从 Xcode 装一次；TestFlight 和服务器推送都需要付费账号。数据在服务器上，重装不会丢。
+After each milestone, install it on our own phones with Xcode and use it for a week before starting the next. Without a paid developer account, an app installed this way stops working after 7 days and has to be installed again from Xcode. TestFlight and server push both need a paid account. Data is on the server, so reinstalling loses nothing.
 
-## 隐私与安全
+## Privacy and security
 
-记录里会有家人名字、作息、常去的医院和大量家里拍的照片。原则是只收需要的、默认不外传、能删干净。
+Records contain family members' names, daily routines, the usual clinic and many photos taken at home. The principle is to collect only what is needed, share nothing by default, and be able to delete everything.
 
-- 数据按宠物家庭隔离，家人之间完全共享。宠物后端不碰密码，只校验 stock\_manager 签发的令牌。
-- 照片上传前去掉 GPS 等位置信息；存在你自己的服务器上，删除记录时一起删。
-- 不接第三方统计和广告 SDK，MVP 不把数据发给 AI 服务。
-- 锁屏通知默认只写猫名和事项（如「小橘：可以收碗了」），药名是否显示可在设置里关掉。
-- 就医 PDF 默认不含主人电话和住址，照片只含你勾选的；PDF 24 小时后从服务器删除，下载要登录。
-- CSV 导出含家里所有记录（包括谁记的、花了多少钱），家庭成员都能导出；文件下载要登录，24 小时后删除，不含照片。
-- 抱猫称重时人的体重只在手机上算差值，不上传、不保存。
-- 退出宠物家庭或删除账号时，如果家庭里只剩这一个成员，连同记录和照片一起删除。
-- 上架 App Store 时隐私标签写明：收集邮箱（账号）和用户内容（猫的记录和照片），不用于追踪。
+- From stock\_manager, only the household name and the members' names, colours and account ids are read. Email addresses, stock and recipes are not.
+- Data is isolated by space and fully shared within a family. The pet backend never handles passwords and only checks tokens issued by stock\_manager.
+- Location data such as GPS is removed from photos before upload. They are stored on our own server and deleted with the record.
+- No third-party analytics or advertising SDKs. The MVP sends no data to AI services.
+- Lock screen notifications show only the cat's name and the task by default (such as "Mikan: time to pick up the bowl"). Whether medicine names are shown can be turned off in Settings.
+- The vet PDF does not include the owner's phone number or address by default, and only the photos you ticked. PDFs are deleted from the server after 24 hours, and downloading requires signing in.
+- The CSV export contains all records of the household (including who recorded them and how much was spent), and any member can export it. Downloading requires signing in, files are deleted after 24 hours, and photos are not included.
+- When weighing while holding the cat, the person's weight is only used on the phone to calculate the difference. It is not uploaded or saved.
+- When someone leaves a household or deletes their account and they are its only member, the records and photos are deleted with it.
+- For the App Store, the privacy label states: email (account) and user content (cat records and photos) are collected, and are not used for tracking.
 
-## 已知限制
+## Known limitations
 
-- 只有一台服务器：stock\_manager 停机时，宠物 app 也不能校验登录和同步。离线队列能撑过短时间停机，记录在联网后补发。
-- 没有付费开发者账号：家人记了以后，你手机上已经排好的本机提醒不一定来得及取消；app 每 7 天要用 Xcode 重装一次，第 6 天会提醒。
-- 多猫共用饭碗和水碗时，分不到每只猫的进食和饮水；这些顿不进偏好，也不触发「完全不吃」提示，饮水只看全家。
-- 有几条界限只有一个来源或是推出来的（辅料算进零食上限、毛球次数、呕吐的一部分界限），已在「标准与出处」和功能里标明，都可以改。
+- One server only: when stock\_manager is down, the pet app cannot check sign-ins or sync either. The offline queue covers short outages, and records are sent once back online.
+- No paid developer account: after a family member records something, reminders already scheduled on your phone may not be cancelled in time. The app has to be reinstalled with Xcode every 7 days, with a reminder on day 6.
+- Automatic feeders have some error at each serving, and the app can only use the fixed value you enter. Removing the error needs hardware that weighs the food.
+- When several cats share food and water bowls, eating and drinking cannot be assigned to each cat. Those meals do not enter preferences or trigger "not eating at all", and water is only shown for the household.
+- A few limits have only one source or are inferred (counting toppers towards the treat limit, number of hairballs, part of the vomiting limits). They are marked in "Standards and sources" and in the features, and can all be changed.
 
-## 待你确认的问题
+## Open questions
 
-问题都已定，写在「已定的决定」里。办了 Apple 开发者账号后你会告诉我，到时再加服务器推送和 TestFlight。
+Product questions are settled under "Decisions made". Items marked [TBD] in [algorithms.md](algorithms.md) are adjustable defaults. The suggested values are used first and adjusted after the trial. Server push and TestFlight will be added once there is an Apple developer account.

@@ -1,38 +1,39 @@
-# pet_manager
+<div align="center">
 
-给猫用的照护和库存 app，[stock_manager](https://github.com/AnthonySUx/stock_manager) 的姊妹版（工程名，正式名字和 logo 等 MVP 做完再定）。
+# Pet Manager
 
-全家共用一份记录：每顿吃了什么、吃了多少，开罐后冷藏和冷冻的分份，零食和辅料，玩具和玩耍，便便、尿团、呕吐，换水和猫砂，用药和就诊，加上每日 memo 和照片。app 会提醒喂饭、收碗和补记；发现完全不吃、排尿困难等情况时提示联系兽医；按吃掉比例和投入度推荐下一顿吃什么、今天玩什么；每周、每月自动出报告，就医时可以导出 PDF。
+**What your cat ate, what it likes, and how it is doing today. The whole family knows.**
 
-## 现状
+English · [简体中文](README.zh-CN.md)
 
-PRD 阶段，还没有代码。需求以 [docs/PRD.md](docs/PRD.md) 为准。
+</div>
 
-- MVP 只做猫，只做 iPhone。
-- 账号和 stock_manager 共用：登录走 stock_manager 的 `/api/auth`，本服务用同一个令牌调 `GET /api/account` 校验。
-- 暂时没有付费 Apple 开发者账号：提醒全部用本机通知，app 用 Xcode 直接装到手机。
-- 所有标准数值都要有两个独立的权威来源，出处见 PRD 的「标准与出处」；只有一个来源的标为设计参数，可在设置里改。
+Pet Manager is an iPhone app for households with cats, and the sister app of [Stock Manager](https://github.com/AnthonySUx/stock_manager). It is still being designed, so there is no version to install yet. The name is provisional.
 
-## 技术栈（计划）
+## Goals
 
-和 stock_manager 一致：
+- **Find out what your cat likes to eat**: worked out from everyday records, with no tests and no change to how you feed.
+- **Know whether this meal went well**: appetite differs between breakfast and dinner, so each meal is compared with the same meal on other days.
+- **Forget nothing**: reminders for feeding, picking up the bowl, medicine and the litter box, and no opened can left past its date.
+- **Notice trouble early**: when your cat stops eating, stops pooping or strains to pee, the app tells you to contact a vet.
+- **Have answers at the vet**: export recent eating, drinking and litter box records in one tap.
+- **One record for the family**: everyone can see who fed the cat, and what.
 
-- 后端：FastAPI、SQLAlchemy、Alembic，SQLite 和 MySQL 8.4 两套测试，Docker + Caddy 部署在自己的服务器上（独立子域名和数据库）。
-- iOS：SwiftUI，网络层和离线写入队列从 stock_manager 拷贝。
+## Features
 
-## 分工
+- **Meals**: Record several foods in one meal, how much of each was served and how much was left. Get reminders to feed and to pick up the bowl, and avoid feeding twice.
+- **Taste analysis**: Which cans your cat likes, which ingredients it likes, and which meals go well. When there is not enough data yet, the app says roughly how much longer it needs.
+- **Suggestions**: What to serve next and what to play with today. The same can is not served twice in a row, and food that expires soon comes first.
+- **Stock**: Food, cans, treats, litter, toys and medicine. The app remembers half cans in the fridge or freezer, and predicts how long things will last and when to buy more.
+- **Daily records**: Play, poop and pee, vomiting, water changes, weight and outings, plus a short daily memo. Photos can be added to all of them.
+- **Health plan**: Reminders and records for medicine, deworming, vaccines, checkups and routine care, with protection against double doses.
+- **Reports**: Made automatically every week and month, with a PDF to export for the vet.
+- **Family**: Uses the same account as Stock Manager. Import a household you already have, or create a new one.
 
-| 部分 | 负责 |
-| --- | --- |
-| 后端：API、统计和推荐、报告和 PDF、提醒计划 | Tony |
-| iOS：页面、本机通知、离线队列、拍照上传 | 搭档 |
+The first version supports cats only. The app does not diagnose or suggest doses, and its health alerts do not replace a vet.
 
-每个里程碑先出 OpenAPI，两人确认后再写。
+## License
 
-## 里程碑
+The source is available under the [PolyForm Noncommercial License 1.0.0](LICENSE.md), the same as Stock Manager. You may use, change and share it for personal and other noncommercial purposes. Selling it, or using it in a paid product or service, needs separate permission from the author.
 
-1. **M0 骨架**：仓库、拷贝 stock_manager 模块、账号校验、家庭、CI、部署
-2. **M1 记录**：新手引导、猫、库存、开罐与分份、喂饭计划、一顿饭、自助碗、零食、换粮、玩耍、排泄、呕吐、换水、猫砂、memo、用药、就诊、照片
-3. **M2 提醒**：提醒计划接口、本机通知、健康提示、连续变差
-4. **M3 偏好与推荐**：偏好模型、成分分层、冷却和再尝试、双碗对比
-5. **M4 报告**：周报、月报、就医 PDF、每月花费、CSV 导出
+This is not an OSI-approved open source license.
