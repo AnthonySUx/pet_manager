@@ -1,0 +1,2885 @@
+openapi: 3.1.0
+info:
+  title: Pet Manager API (M0)
+  version: 0.1.0
+  license:
+    name: PolyForm Noncommercial 1.0.0
+    url: https://polyformproject.org/licenses/noncommercial/1.0.0
+  description: |
+    Contract for milestone M0. Read the README in this folder first. Times are UTC with a `Z`. The app must ignore response fields it does not know.
+
+    M0 的接口约定，先读同目录的 README。时间都是带 `Z` 的 UTC。返回里有不认识的字段时，app 忽略即可。
+servers:
+- url: http://localhost:8000
+  description: Local development / 本机开发
+security:
+- session: []
+tags:
+- name: Service / 服务
+- name: Spaces / 空间
+- name: Invitations / 邀请
+- name: Members / 成员
+- name: Household / 家庭
+paths:
+  /health:
+    get:
+      tags:
+      - Service / 服务
+      operationId: getHealth
+      summary: Health check / 健康检查
+      description: |
+        No sign-in needed.
+
+        不需要登录。
+      security: []
+      responses:
+        '200':
+          description: |
+            Running.
+
+            正在运行。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    const: ok
+                  version:
+                    type: string
+                required:
+                - status
+                - version
+              example:
+                status: ok
+                version: 0.1.0
+  /api/spaces:
+    get:
+      tags:
+      - Spaces / 空间
+      operationId: listSpaces
+      summary: List my spaces / 列出我的空间
+      description: |
+        The personal space comes first. It is created on the first signed-in request.
+
+        个人空间排在最前面；第一次带登录令牌请求时自动建好。
+      responses:
+        '200':
+          description: |
+            My spaces.
+
+            我的空间。
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Space'
+              example:
+              - id: 11
+                kind: personal
+                name: Lin
+                member_id: 30
+                member_count: 1
+                can_remove: false
+                imported: false
+              - id: 12
+                kind: shared
+                name: Home
+                member_id: 31
+                member_count: 2
+                can_remove: true
+                imported: true
+        '401':
+          $ref: '#/components/responses/SessionInvalid'
+        '503':
+          $ref: '#/components/responses/AccountServiceUnavailable'
+    post:
+      tags:
+      - Spaces / 空间
+      operationId: createSpace
+      summary: Create a household / 新建家庭
+      description: |
+        You become the creator.
+
+        你是创建人。
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                timezone:
+                  type: string
+                  description: |
+                    IANA time zone of the phone, for the new household.
+
+                    手机的 IANA 时区，用作新家庭的时区。
+              required:
+              - name
+            example:
+              name: Home
+              timezone: Asia/Tokyo
+      responses:
+        '201':
+          description: |
+            Created.
+
+            已新建。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Space'
+              example:
+                id: 12
+                kind: shared
+                name: Home
+                member_id: 31
+                member_count: 1
+                can_remove: true
+                imported: false
+        '401':
+          $ref: '#/components/responses/SessionInvalid'
+        '409':
+          description: |
+            The write already went through but its result is unavailable. Refresh.
+
+            写入已经成功，但拿不到当时的结果，刷新即可。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                request_already_applied:
+                  value:
+                    code: request_already_applied
+                    params: {}
+                    detail: Already applied, refresh to see the result
+        '422':
+          description: |
+            A field is missing or invalid; The key is not a lowercase UUID; The key was used for a different request.
+
+            字段缺少或不合规；键不是小写的 UUID；这个键已经用在别的请求上。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                validation_error:
+                  value:
+                    code: validation_error
+                    params:
+                      errors:
+                      - loc:
+                        - body
+                        - name
+                        type: string_too_short
+                    detail: Invalid request
+                idempotency_key_invalid:
+                  value:
+                    code: idempotency_key_invalid
+                    params: {}
+                    detail: Idempotency-Key must be a UUID
+                idempotency_key_reused:
+                  value:
+                    code: idempotency_key_reused
+                    params: {}
+                    detail: Key already used for another request
+        '503':
+          $ref: '#/components/responses/AccountServiceUnavailable'
+  /api/spaces/{space_id}:
+    patch:
+      tags:
+      - Spaces / 空间
+      operationId: renameSpace
+      summary: Rename a space / 空间改名
+      description: |
+        Any member can rename it. The household in stock_manager keeps its name.
+
+        任何成员都能改。stock_manager 里的家庭名不变。
+      parameters:
+      - name: space_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        description: |
+          Pet Manager space id.
+
+          Pet Manager 的空间编号。
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+              required:
+              - name
+            example:
+              name: Our home
+      responses:
+        '200':
+          description: |
+            Renamed.
+
+            已改名。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Space'
+              example:
+                id: 12
+                kind: shared
+                name: Our home
+                member_id: 31
+                member_count: 2
+                can_remove: true
+                imported: true
+        '401':
+          $ref: '#/components/responses/SessionInvalid'
+        '404':
+          description: |
+            The space does not exist or you are not a member.
+
+            空间不存在，或你不是成员。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                space_not_found:
+                  value:
+                    code: space_not_found
+                    params: {}
+                    detail: Space not found
+        '409':
+          description: |
+            The write already went through but its result is unavailable. Refresh.
+
+            写入已经成功，但拿不到当时的结果，刷新即可。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                request_already_applied:
+                  value:
+                    code: request_already_applied
+                    params: {}
+                    detail: Already applied, refresh to see the result
+        '422':
+          description: |
+            A field is missing or invalid; The key is not a lowercase UUID; The key was used for a different request.
+
+            字段缺少或不合规；键不是小写的 UUID；这个键已经用在别的请求上。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                validation_error:
+                  value:
+                    code: validation_error
+                    params:
+                      errors:
+                      - loc:
+                        - body
+                        - name
+                        type: string_too_short
+                    detail: Invalid request
+                idempotency_key_invalid:
+                  value:
+                    code: idempotency_key_invalid
+                    params: {}
+                    detail: Idempotency-Key must be a UUID
+                idempotency_key_reused:
+                  value:
+                    code: idempotency_key_reused
+                    params: {}
+                    detail: Key already used for another request
+        '503':
+          $ref: '#/components/responses/AccountServiceUnavailable'
+  /api/spaces/import-candidates:
+    get:
+      tags:
+      - Spaces / 空间
+      operationId: listImportCandidates
+      summary: List households I can import / 列出可以导入的家庭
+      description: |
+        Reads the shared households you belong to in stock_manager. Nothing is opened. On 503 the app continues without importing.
+
+        读取你在 stock_manager 加入的家庭，不会开启任何一个。返回 503 时，app 跳过导入继续。
+      responses:
+        '200':
+          description: |
+            Households and their state.
+
+            家庭和各自的状态。
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ImportCandidate'
+              example:
+              - source_space_id: 3
+                name: Home
+                member_count: 2
+                status: available
+                space_id: null
+                invitation_id: null
+                opened_by: null
+              - source_space_id: 9
+                name: Parents
+                member_count: 3
+                status: opened
+                space_id: null
+                invitation_id: null
+                opened_by: Mei
+        '401':
+          $ref: '#/components/responses/SessionInvalid'
+        '503':
+          $ref: '#/components/responses/AccountServiceUnavailable'
+  /api/spaces/import:
+    post:
+      tags:
+      - Spaces / 空间
+      operationId: importSpaces
+      summary: Open ticked households / 开启勾选的家庭
+      description: |
+        Each household is opened on its own, so some can succeed while others do not. Your name and colour are copied from the household. Other members are not added.
+
+        每个家庭单独处理，可能有的成功有的不成功。你的名字和颜色从原来的家庭拷贝，其他成员不会自动加进来。
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                source_space_ids:
+                  type: array
+                  items:
+                    type: integer
+                    minimum: 1
+                    maximum: 2147483647
+                  minItems: 1
+                  maxItems: 50
+                  uniqueItems: true
+                timezone:
+                  type: string
+                  description: |
+                    IANA time zone of the phone, for the new household.
+
+                    手机的 IANA 时区，用作新家庭的时区。
+              required:
+              - source_space_ids
+            example:
+              source_space_ids:
+              - 3
+              - 9
+              timezone: Asia/Tokyo
+      responses:
+        '200':
+          description: |
+            One result per household, in the order sent.
+
+            每个家庭一条结果，顺序和传入时一样。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  results:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ImportResult'
+                required:
+                - results
+              example:
+                results:
+                - source_space_id: 3
+                  status: opened
+                  space:
+                    id: 12
+                    kind: shared
+                    name: Home
+                    member_id: 31
+                    member_count: 1
+                    can_remove: true
+                    imported: true
+                  opened_by: null
+                - source_space_id: 9
+                  status: already_opened
+                  space: null
+                  opened_by: Mei
+        '401':
+          $ref: '#/components/responses/SessionInvalid'
+        '409':
+          description: |
+            The write already went through but its result is unavailable. Refresh.
+
+            写入已经成功，但拿不到当时的结果，刷新即可。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                request_already_applied:
+                  value:
+                    code: request_already_applied
+                    params: {}
+                    detail: Already applied, refresh to see the result
+        '422':
+          description: |
+            A field is missing or invalid; The key is not a lowercase UUID; The key was used for a different request.
+
+            字段缺少或不合规；键不是小写的 UUID；这个键已经用在别的请求上。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                validation_error:
+                  value:
+                    code: validation_error
+                    params:
+                      errors:
+                      - loc:
+                        - body
+                        - name
+                        type: string_too_short
+                    detail: Invalid request
+                idempotency_key_invalid:
+                  value:
+                    code: idempotency_key_invalid
+                    params: {}
+                    detail: Idempotency-Key must be a UUID
+                idempotency_key_reused:
+                  value:
+                    code: idempotency_key_reused
+                    params: {}
+                    detail: Key already used for another request
+        '503':
+          $ref: '#/components/responses/AccountServiceUnavailable'
+  /api/spaces/join:
+    post:
+      tags:
+      - Spaces / 空间
+      operationId: joinSpace
+      summary: Join with a code / 用邀请码加入
+      description: |
+        Spaces around the code and letter case do not matter. Your name comes from your account.
+
+        邀请码前后的空格和大小写不影响。名字用你账号的名字。
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                code:
+                  type: string
+                  maxLength: 32
+              required:
+              - code
+            example:
+              code: K7PWX3MB
+      responses:
+        '200':
+          description: |
+            Joined.
+
+            已加入。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Space'
+              example:
+                id: 12
+                kind: shared
+                name: Home
+                member_id: 33
+                member_count: 3
+                can_remove: false
+                imported: true
+        '401':
+          $ref: '#/components/responses/SessionInvalid'
+        '409':
+          description: |
+            You are already in this household. The code stays unused; The write already went through but its result is unavailable. Refresh.
+
+            你已经在这个家庭里，邀请码不会被用掉；写入已经成功，但拿不到当时的结果，刷新即可。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                already_member:
+                  value:
+                    code: already_member
+                    params: {}
+                    detail: Account already belongs to this space
+                request_already_applied:
+                  value:
+                    code: request_already_applied
+                    params: {}
+                    detail: Already applied, refresh to see the result
+        '422':
+          description: |
+            The code is wrong, expired, withdrawn or used; A field is missing or invalid; The key is not a lowercase UUID; The key was used for a different request.
+
+            邀请码不对、过期、已撤回或已用过；字段缺少或不合规；键不是小写的 UUID；这个键已经用在别的请求上。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                invite_invalid:
+                  value:
+                    code: invite_invalid
+                    params: {}
+                    detail: Invalid, expired or used invitation
+                validation_error:
+                  value:
+                    code: validation_error
+                    params:
+                      errors:
+                      - loc:
+                        - body
+                        - name
+                        type: string_too_short
+                    detail: Invalid request
+                idempotency_key_invalid:
+                  value:
+                    code: idempotency_key_invalid
+                    params: {}
+                    detail: Idempotency-Key must be a UUID
+                idempotency_key_reused:
+                  value:
+                    code: idempotency_key_reused
+                    params: {}
+                    detail: Key already used for another request
+        '503':
+          $ref: '#/components/responses/AccountServiceUnavailable'
+  /api/spaces/{space_id}/leave:
+    post:
+      tags:
+      - Spaces / 空间
+      operationId: leaveSpace
+      summary: Leave a household / 退出家庭
+      description: |
+        If the creator leaves, the right to remove members passes to whoever joined first. When the last person leaves, the household and all its records are deleted for good, so that needs `delete_household: true`.
+
+        创建人退出时，移除成员的权限转给最早加入的人。最后一个人退出时，家庭和全部记录会彻底删除，所以要带 `delete_household: true`。
+      parameters:
+      - name: space_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        description: |
+          Pet Manager space id.
+
+          Pet Manager 的空间编号。
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                delete_household:
+                  type: boolean
+                  default: false
+            examples:
+              leave:
+                value: {}
+              leave_as_last_member:
+                value:
+                  delete_household: true
+      responses:
+        '204':
+          description: |
+            Left.
+
+            已退出。
+        '401':
+          $ref: '#/components/responses/SessionInvalid'
+        '404':
+          description: |
+            The space does not exist or you are not a member.
+
+            空间不存在，或你不是成员。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                space_not_found:
+                  value:
+                    code: space_not_found
+                    params: {}
+                    detail: Space not found
+        '409':
+          description: |
+            Not possible in a personal space; You are the last member. Ask again, then send `delete_household: true`; The write already went through but its result is unavailable. Refresh.
+
+            个人空间不能这样做；你是最后一个人。再问一次，然后带上 `delete_household: true`；写入已经成功，但拿不到当时的结果，刷新即可。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                personal_space_locked:
+                  value:
+                    code: personal_space_locked
+                    params: {}
+                    detail: This action requires a shared space
+                last_member_confirmation_required:
+                  value:
+                    code: last_member_confirmation_required
+                    params: {}
+                    detail: Leaving deletes this household
+                request_already_applied:
+                  value:
+                    code: request_already_applied
+                    params: {}
+                    detail: Already applied, refresh to see the result
+        '422':
+          description: |
+            A field is missing or invalid; The key is not a lowercase UUID; The key was used for a different request.
+
+            字段缺少或不合规；键不是小写的 UUID；这个键已经用在别的请求上。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                validation_error:
+                  value:
+                    code: validation_error
+                    params:
+                      errors:
+                      - loc:
+                        - body
+                        - name
+                        type: string_too_short
+                    detail: Invalid request
+                idempotency_key_invalid:
+                  value:
+                    code: idempotency_key_invalid
+                    params: {}
+                    detail: Idempotency-Key must be a UUID
+                idempotency_key_reused:
+                  value:
+                    code: idempotency_key_reused
+                    params: {}
+                    detail: Key already used for another request
+        '503':
+          $ref: '#/components/responses/AccountServiceUnavailable'
+  /api/spaces/{space_id}/members/{member_id}:
+    delete:
+      tags:
+      - Members / 成员
+      operationId: removeMember
+      summary: Remove a member / 移除成员
+      description: |
+        Get a confirmation from stock_manager first (`POST /api/account/confirmations`). The password is never sent here. stock_manager is not affected.
+
+        先向 stock_manager 要确认凭证（`POST /api/account/confirmations`），密码不发到这里。stock_manager 的家庭不受影响。
+      parameters:
+      - name: space_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        description: |
+          Pet Manager space id.
+
+          Pet Manager 的空间编号。
+      - name: member_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        description: |
+          Member to remove.
+
+          要移除的成员。
+      - name: X-Action-Confirmation
+        in: header
+        required: true
+        schema:
+          type: string
+        description: |
+          The confirmation from stock_manager.
+
+          stock_manager 返回的确认凭证。
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204':
+          description: |
+            Removed.
+
+            已移除。
+        '401':
+          $ref: '#/components/responses/SessionInvalid'
+        '403':
+          description: |
+            You are not allowed to remove members, or this is yourself; The confirmation expired or was issued for something else. Ask for the password again.
+
+            你没有移除权限，或移除的是自己；凭证过期，或不是为这个操作签发的。请重新输入密码。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                removal_not_allowed:
+                  value:
+                    code: removal_not_allowed
+                    params: {}
+                    detail: This member cannot remove the requested member
+                confirmation_invalid:
+                  value:
+                    code: confirmation_invalid
+                    params: {}
+                    detail: Invalid or expired confirmation
+        '404':
+          description: |
+            The space does not exist or you are not a member; This person is no longer a member.
+
+            空间不存在，或你不是成员；对方已经不是成员。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                space_not_found:
+                  value:
+                    code: space_not_found
+                    params: {}
+                    detail: Space not found
+                member_not_found:
+                  value:
+                    code: member_not_found
+                    params: {}
+                    detail: Member not found
+        '409':
+          description: |
+            Not possible in a personal space; The write already went through but its result is unavailable. Refresh.
+
+            个人空间不能这样做；写入已经成功，但拿不到当时的结果，刷新即可。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                personal_space_locked:
+                  value:
+                    code: personal_space_locked
+                    params: {}
+                    detail: This action requires a shared space
+                request_already_applied:
+                  value:
+                    code: request_already_applied
+                    params: {}
+                    detail: Already applied, refresh to see the result
+        '422':
+          description: |
+            The key is not a lowercase UUID; The key was used for a different request.
+
+            键不是小写的 UUID；这个键已经用在别的请求上。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                idempotency_key_invalid:
+                  value:
+                    code: idempotency_key_invalid
+                    params: {}
+                    detail: Idempotency-Key must be a UUID
+                idempotency_key_reused:
+                  value:
+                    code: idempotency_key_reused
+                    params: {}
+                    detail: Key already used for another request
+        '503':
+          $ref: '#/components/responses/AccountServiceUnavailable'
+  /api/spaces/{space_id}/invite-candidates:
+    get:
+      tags:
+      - Invitations / 邀请
+      operationId: listInviteCandidates
+      summary: List people I can invite / 列出可以邀请的人
+      description: |
+        Members of the stock_manager household who are not in this space yet. No email addresses.
+
+        stock_manager 那个家庭里还没加入这个空间的成员。不含邮箱。
+      parameters:
+      - name: space_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        description: |
+          Pet Manager space id.
+
+          Pet Manager 的空间编号。
+      responses:
+        '200':
+          description: |
+            Candidates.
+
+            可邀请的人。
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/InviteCandidate'
+              example:
+              - account_id: 58
+                name: Mei
+                color: '#FF9500'
+                invite_id: null
+        '401':
+          $ref: '#/components/responses/SessionInvalid'
+        '404':
+          description: |
+            The space does not exist or you are not a member.
+
+            空间不存在，或你不是成员。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                space_not_found:
+                  value:
+                    code: space_not_found
+                    params: {}
+                    detail: Space not found
+        '409':
+          description: |
+            This space was not imported, or you are no longer in the stock_manager household. Use a code instead.
+
+            这个空间不是导入的，或你已不在 stock_manager 的那个家庭里。改用邀请码。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                source_household_unavailable:
+                  value:
+                    code: source_household_unavailable
+                    params: {}
+                    detail: No stock_manager household to invite from
+        '503':
+          $ref: '#/components/responses/AccountServiceUnavailable'
+  /api/spaces/{space_id}/invites:
+    get:
+      tags:
+      - Invitations / 邀请
+      operationId: listInvites
+      summary: List sent invitations / 查看发出的邀请
+      description: |
+        Pending invitations of this space, newest first. Codes themselves are not returned.
+
+        这个空间待处理的邀请，新的在前。不返回邀请码本身。
+      parameters:
+      - name: space_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        description: |
+          Pet Manager space id.
+
+          Pet Manager 的空间编号。
+      responses:
+        '200':
+          description: |
+            Pending invitations.
+
+            待处理的邀请。
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Invite'
+              example:
+              - id: 8
+                type: code
+                status: pending
+                account_id: null
+                name: null
+                color: null
+                code: null
+                invited_by:
+                  member_id: 31
+                  name: Lin
+                created_at: '2026-12-25T06:30:00Z'
+                expires_at: '2027-01-01T06:30:00Z'
+              - id: 7
+                type: member
+                status: pending
+                account_id: 58
+                name: Mei
+                color: '#FF9500'
+                code: null
+                invited_by:
+                  member_id: 31
+                  name: Lin
+                created_at: '2026-12-25T06:30:00Z'
+                expires_at: null
+        '401':
+          $ref: '#/components/responses/SessionInvalid'
+        '404':
+          description: |
+            The space does not exist or you are not a member.
+
+            空间不存在，或你不是成员。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                space_not_found:
+                  value:
+                    code: space_not_found
+                    params: {}
+                    detail: Space not found
+        '503':
+          $ref: '#/components/responses/AccountServiceUnavailable'
+    post:
+      tags:
+      - Invitations / 邀请
+      operationId: createInvites
+      summary: Invite people / 邀请成员
+      description: |
+        Send to ticked members, or create a code that works once. Inviting someone who already has a pending invitation returns that one. Sending the same request again after a lost response is safe for members; a code request creates another code. This endpoint takes no `Idempotency-Key`, so codes are never stored in readable form.
+
+        发给勾选的成员，或生成只能用一次的邀请码。对方已有待处理的邀请时，返回原来那条。没收到回应时可以重发：发给成员的不会重复，生成邀请码的会多出一个新码。这个接口不收 `Idempotency-Key`，这样邀请码不会以明文存下来。
+      parameters:
+      - name: space_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        description: |
+          Pet Manager space id.
+
+          Pet Manager 的空间编号。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+              - type: object
+                properties:
+                  type:
+                    type: string
+                    const: members
+                  account_ids:
+                    type: array
+                    items:
+                      type: integer
+                      minimum: 1
+                      maximum: 2147483647
+                    minItems: 1
+                    maxItems: 50
+                    uniqueItems: true
+                required:
+                - type
+                - account_ids
+                additionalProperties: false
+              - type: object
+                properties:
+                  type:
+                    type: string
+                    const: code
+                required:
+                - type
+                additionalProperties: false
+            examples:
+              members:
+                value:
+                  type: members
+                  account_ids:
+                  - 58
+              code:
+                value:
+                  type: code
+      responses:
+        '201':
+          description: |
+            Invitations.
+
+            邀请。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  invites:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Invite'
+                required:
+                - invites
+              example:
+                invites:
+                - id: 8
+                  type: code
+                  status: pending
+                  account_id: null
+                  name: null
+                  color: null
+                  code: K7PWX3MB
+                  invited_by:
+                    member_id: 31
+                    name: Lin
+                  created_at: '2026-12-25T06:30:00Z'
+                  expires_at: '2027-01-01T06:30:00Z'
+        '401':
+          $ref: '#/components/responses/SessionInvalid'
+        '404':
+          description: |
+            The space does not exist or you are not a member.
+
+            空间不存在，或你不是成员。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                space_not_found:
+                  value:
+                    code: space_not_found
+                    params: {}
+                    detail: Space not found
+        '409':
+          description: |
+            Not possible in a personal space; This space was not imported, or you are no longer in the stock_manager household. Use a code instead.
+
+            个人空间不能这样做；这个空间不是导入的，或你已不在 stock_manager 的那个家庭里。改用邀请码。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                personal_space_locked:
+                  value:
+                    code: personal_space_locked
+                    params: {}
+                    detail: This action requires a shared space
+                source_household_unavailable:
+                  value:
+                    code: source_household_unavailable
+                    params: {}
+                    detail: No stock_manager household to invite from
+        '422':
+          description: |
+            Some accounts are not candidates. None were invited; A field is missing or invalid.
+
+            有账号不在可邀请名单里，一个都没有发出；字段缺少或不合规。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                invite_target_invalid:
+                  value:
+                    code: invite_target_invalid
+                    params:
+                      account_ids:
+                      - 99
+                    detail: Some accounts cannot be invited
+                validation_error:
+                  value:
+                    code: validation_error
+                    params:
+                      errors:
+                      - loc:
+                        - body
+                        - name
+                        type: string_too_short
+                    detail: Invalid request
+        '503':
+          $ref: '#/components/responses/AccountServiceUnavailable'
+  /api/spaces/{space_id}/invites/{invite_id}:
+    delete:
+      tags:
+      - Invitations / 邀请
+      operationId: withdrawInvite
+      summary: Withdraw an invitation / 撤回邀请
+      description: |
+        Any member can withdraw it.
+
+        任何成员都能撤回。
+      parameters:
+      - name: space_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        description: |
+          Pet Manager space id.
+
+          Pet Manager 的空间编号。
+      - name: invite_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        description: |
+          Invitation id.
+
+          邀请编号。
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204':
+          description: |
+            Withdrawn.
+
+            已撤回。
+        '401':
+          $ref: '#/components/responses/SessionInvalid'
+        '404':
+          description: |
+            The space does not exist or you are not a member; The invitation was withdrawn, already answered or never existed.
+
+            空间不存在，或你不是成员；邀请已撤回、已处理或不存在。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                space_not_found:
+                  value:
+                    code: space_not_found
+                    params: {}
+                    detail: Space not found
+                invitation_not_found:
+                  value:
+                    code: invitation_not_found
+                    params: {}
+                    detail: Invitation not found
+        '409':
+          description: |
+            The write already went through but its result is unavailable. Refresh.
+
+            写入已经成功，但拿不到当时的结果，刷新即可。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                request_already_applied:
+                  value:
+                    code: request_already_applied
+                    params: {}
+                    detail: Already applied, refresh to see the result
+        '422':
+          description: |
+            The key is not a lowercase UUID; The key was used for a different request.
+
+            键不是小写的 UUID；这个键已经用在别的请求上。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                idempotency_key_invalid:
+                  value:
+                    code: idempotency_key_invalid
+                    params: {}
+                    detail: Idempotency-Key must be a UUID
+                idempotency_key_reused:
+                  value:
+                    code: idempotency_key_reused
+                    params: {}
+                    detail: Key already used for another request
+        '503':
+          $ref: '#/components/responses/AccountServiceUnavailable'
+  /api/invitations:
+    get:
+      tags:
+      - Invitations / 邀请
+      operationId: listMyInvitations
+      summary: List invitations I received / 查看我收到的邀请
+      description: |
+        Pending ones only.
+
+        只有待处理的。
+      responses:
+        '200':
+          description: |
+            My invitations.
+
+            我收到的邀请。
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Invitation'
+              example:
+              - id: 7
+                space_name: Home
+                member_count: 1
+                invited_by_name: Lin
+                created_at: '2026-12-25T06:30:00Z'
+        '401':
+          $ref: '#/components/responses/SessionInvalid'
+        '503':
+          $ref: '#/components/responses/AccountServiceUnavailable'
+  /api/invitations/{invitation_id}/accept:
+    post:
+      tags:
+      - Invitations / 邀请
+      operationId: acceptInvitation
+      summary: Accept an invitation / 接受邀请
+      description: |
+        Your name and colour are the ones from the stock_manager household.
+
+        名字和颜色用 stock_manager 那个家庭里的。
+      parameters:
+      - name: invitation_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        description: |
+          Invitation id.
+
+          邀请编号。
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: |
+            Joined.
+
+            已加入。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Space'
+              example:
+                id: 12
+                kind: shared
+                name: Home
+                member_id: 32
+                member_count: 2
+                can_remove: false
+                imported: true
+        '401':
+          $ref: '#/components/responses/SessionInvalid'
+        '404':
+          description: |
+            The invitation was withdrawn, already answered or never existed.
+
+            邀请已撤回、已处理或不存在。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                invitation_not_found:
+                  value:
+                    code: invitation_not_found
+                    params: {}
+                    detail: Invitation not found
+        '409':
+          description: |
+            The write already went through but its result is unavailable. Refresh.
+
+            写入已经成功，但拿不到当时的结果，刷新即可。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                request_already_applied:
+                  value:
+                    code: request_already_applied
+                    params: {}
+                    detail: Already applied, refresh to see the result
+        '422':
+          description: |
+            The key is not a lowercase UUID; The key was used for a different request.
+
+            键不是小写的 UUID；这个键已经用在别的请求上。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                idempotency_key_invalid:
+                  value:
+                    code: idempotency_key_invalid
+                    params: {}
+                    detail: Idempotency-Key must be a UUID
+                idempotency_key_reused:
+                  value:
+                    code: idempotency_key_reused
+                    params: {}
+                    detail: Key already used for another request
+        '503':
+          $ref: '#/components/responses/AccountServiceUnavailable'
+  /api/invitations/{invitation_id}/decline:
+    post:
+      tags:
+      - Invitations / 邀请
+      operationId: declineInvitation
+      summary: Decline an invitation / 拒绝邀请
+      description: |
+        You can be invited again later.
+
+        以后还可以再被邀请。
+      parameters:
+      - name: invitation_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        description: |
+          Invitation id.
+
+          邀请编号。
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204':
+          description: |
+            Declined.
+
+            已拒绝。
+        '401':
+          $ref: '#/components/responses/SessionInvalid'
+        '404':
+          description: |
+            The invitation was withdrawn, already answered or never existed.
+
+            邀请已撤回、已处理或不存在。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                invitation_not_found:
+                  value:
+                    code: invitation_not_found
+                    params: {}
+                    detail: Invitation not found
+        '409':
+          description: |
+            The write already went through but its result is unavailable. Refresh.
+
+            写入已经成功，但拿不到当时的结果，刷新即可。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                request_already_applied:
+                  value:
+                    code: request_already_applied
+                    params: {}
+                    detail: Already applied, refresh to see the result
+        '422':
+          description: |
+            The key is not a lowercase UUID; The key was used for a different request.
+
+            键不是小写的 UUID；这个键已经用在别的请求上。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                idempotency_key_invalid:
+                  value:
+                    code: idempotency_key_invalid
+                    params: {}
+                    detail: Idempotency-Key must be a UUID
+                idempotency_key_reused:
+                  value:
+                    code: idempotency_key_reused
+                    params: {}
+                    detail: Key already used for another request
+        '503':
+          $ref: '#/components/responses/AccountServiceUnavailable'
+  /api/members:
+    get:
+      tags:
+      - Members / 成员
+      operationId: listMembers
+      summary: List members / 列出成员
+      description: |
+        Ordered by position.
+
+        按顺序号排列。
+      parameters:
+      - name: include_archived
+        in: query
+        schema:
+          type: boolean
+          default: false
+        description: |
+          Also return people who left, to show names on old records.
+
+          同时返回已离开的人，用来显示旧记录上的名字。
+      - $ref: '#/components/parameters/SpaceId'
+      responses:
+        '200':
+          description: |
+            Members.
+
+            成员。
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Member'
+              example:
+              - id: 31
+                name: Lin
+                color: '#007AFF'
+                position: 0
+                joined_at: '2026-12-25T06:30:00Z'
+                archived: false
+              - id: 32
+                name: Mei
+                color: '#FF9500'
+                position: 1
+                joined_at: '2026-12-25T06:30:00Z'
+                archived: false
+        '401':
+          $ref: '#/components/responses/SessionInvalid'
+        '404':
+          description: |
+            The space does not exist or you are not a member.
+
+            空间不存在，或你不是成员。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                space_not_found:
+                  value:
+                    code: space_not_found
+                    params: {}
+                    detail: Space not found
+        '422':
+          description: |
+            `X-Space-Id` is missing.
+
+            没有带 `X-Space-Id`。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                space_required:
+                  value:
+                    code: space_required
+                    params: {}
+                    detail: X-Space-Id is required
+        '503':
+          $ref: '#/components/responses/AccountServiceUnavailable'
+  /api/members/{member_id}:
+    patch:
+      tags:
+      - Members / 成员
+      operationId: updateMember
+      summary: Change my name or colour / 改自己的名字或颜色
+      description: |
+        Only your own. Names are unique within a space.
+
+        只能改自己的。同一空间里名字不能重复。
+      parameters:
+      - name: member_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        description: |
+          Your own member id.
+
+          你自己的成员编号。
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 30
+                color:
+                  type: string
+                  pattern: ^#[0-9A-Fa-f]{6}$
+              minProperties: 1
+              additionalProperties: false
+            example:
+              color: '#34C759'
+      responses:
+        '200':
+          description: |
+            Changed.
+
+            已修改。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Member'
+              example:
+                id: 31
+                name: Lin
+                color: '#34C759'
+                position: 0
+                joined_at: '2026-12-25T06:30:00Z'
+                archived: false
+        '401':
+          $ref: '#/components/responses/SessionInvalid'
+        '403':
+          description: |
+            This is another member.
+
+            这是别的成员。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                member_not_self:
+                  value:
+                    code: member_not_self
+                    params: {}
+                    detail: Only the member can edit their name and color
+        '404':
+          description: |
+            The space does not exist or you are not a member; No such member.
+
+            空间不存在，或你不是成员；没有这个成员。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                space_not_found:
+                  value:
+                    code: space_not_found
+                    params: {}
+                    detail: Space not found
+                member_not_found:
+                  value:
+                    code: member_not_found
+                    params: {}
+                    detail: Member not found
+        '409':
+          description: |
+            The write already went through but its result is unavailable. Refresh.
+
+            写入已经成功，但拿不到当时的结果，刷新即可。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                request_already_applied:
+                  value:
+                    code: request_already_applied
+                    params: {}
+                    detail: Already applied, refresh to see the result
+        '422':
+          description: |
+            `X-Space-Id` is missing; Someone in this space has this name; A field is missing or invalid; The key is not a lowercase UUID; The key was used for a different request.
+
+            没有带 `X-Space-Id`；这个空间里已经有人用这个名字；字段缺少或不合规；键不是小写的 UUID；这个键已经用在别的请求上。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                space_required:
+                  value:
+                    code: space_required
+                    params: {}
+                    detail: X-Space-Id is required
+                member_name_taken:
+                  value:
+                    code: member_name_taken
+                    params: {}
+                    detail: Member name is already in use
+                validation_error:
+                  value:
+                    code: validation_error
+                    params:
+                      errors:
+                      - loc:
+                        - body
+                        - name
+                        type: string_too_short
+                    detail: Invalid request
+                idempotency_key_invalid:
+                  value:
+                    code: idempotency_key_invalid
+                    params: {}
+                    detail: Idempotency-Key must be a UUID
+                idempotency_key_reused:
+                  value:
+                    code: idempotency_key_reused
+                    params: {}
+                    detail: Key already used for another request
+        '503':
+          $ref: '#/components/responses/AccountServiceUnavailable'
+  /api/household-settings:
+    get:
+      tags:
+      - Household / 家庭
+      operationId: getHouseholdSettings
+      summary: Get household settings / 读取家庭设置
+      description: |
+        Defaults are filled in.
+
+        没改过的项返回默认值。
+      parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      responses:
+        '200':
+          description: |
+            Settings.
+
+            设置。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HouseholdSettings'
+              example:
+                timezone: Asia/Tokyo
+                day_start_hour: 4
+                toppers_count_as_treats: true
+                use_bowl_tare: false
+                design_parameters:
+                  freezer_limit_days: 3
+                  thawed_limit_hours: 24
+                  leftover_reminder_minutes: 15
+                  unrecorded_meal_reminder_minutes: 60
+                  medicine_low_stock_days: 7
+                  due_date_reminder_days:
+                  - 7
+                  - 1
+                  follow_up_reminder_days: 1
+                  vomit_link_hours: 3
+        '401':
+          $ref: '#/components/responses/SessionInvalid'
+        '404':
+          description: |
+            The space does not exist or you are not a member.
+
+            空间不存在，或你不是成员。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                space_not_found:
+                  value:
+                    code: space_not_found
+                    params: {}
+                    detail: Space not found
+        '422':
+          description: |
+            `X-Space-Id` is missing.
+
+            没有带 `X-Space-Id`。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                space_required:
+                  value:
+                    code: space_required
+                    params: {}
+                    detail: X-Space-Id is required
+        '503':
+          $ref: '#/components/responses/AccountServiceUnavailable'
+    patch:
+      tags:
+      - Household / 家庭
+      operationId: updateHouseholdSettings
+      summary: Change household settings / 修改家庭设置
+      description: |
+        Send only what changed, also inside `design_parameters`. Everything else keeps its value. Any member can change them.
+
+        只传改动的项，`design_parameters` 里面也一样，其他保持不变。任何成员都能改。
+      parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HouseholdSettingsPatch'
+            example:
+              day_start_hour: 5
+      responses:
+        '200':
+          description: |
+            All settings after the change.
+
+            修改后的全部设置。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HouseholdSettings'
+              example:
+                timezone: Asia/Tokyo
+                day_start_hour: 5
+                toppers_count_as_treats: true
+                use_bowl_tare: false
+                design_parameters:
+                  freezer_limit_days: 3
+                  thawed_limit_hours: 24
+                  leftover_reminder_minutes: 15
+                  unrecorded_meal_reminder_minutes: 60
+                  medicine_low_stock_days: 7
+                  due_date_reminder_days:
+                  - 7
+                  - 1
+                  follow_up_reminder_days: 1
+                  vomit_link_hours: 3
+        '401':
+          $ref: '#/components/responses/SessionInvalid'
+        '404':
+          description: |
+            The space does not exist or you are not a member.
+
+            空间不存在，或你不是成员。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                space_not_found:
+                  value:
+                    code: space_not_found
+                    params: {}
+                    detail: Space not found
+        '409':
+          description: |
+            The write already went through but its result is unavailable. Refresh.
+
+            写入已经成功，但拿不到当时的结果，刷新即可。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                request_already_applied:
+                  value:
+                    code: request_already_applied
+                    params: {}
+                    detail: Already applied, refresh to see the result
+        '422':
+          description: |
+            `X-Space-Id` is missing; Not an IANA time zone; A field is missing or invalid; The key is not a lowercase UUID; The key was used for a different request.
+
+            没有带 `X-Space-Id`；不是有效的 IANA 时区；字段缺少或不合规；键不是小写的 UUID；这个键已经用在别的请求上。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                space_required:
+                  value:
+                    code: space_required
+                    params: {}
+                    detail: X-Space-Id is required
+                timezone_invalid:
+                  value:
+                    code: timezone_invalid
+                    params: {}
+                    detail: Unknown time zone
+                validation_error:
+                  value:
+                    code: validation_error
+                    params:
+                      errors:
+                      - loc:
+                        - body
+                        - name
+                        type: string_too_short
+                    detail: Invalid request
+                idempotency_key_invalid:
+                  value:
+                    code: idempotency_key_invalid
+                    params: {}
+                    detail: Idempotency-Key must be a UUID
+                idempotency_key_reused:
+                  value:
+                    code: idempotency_key_reused
+                    params: {}
+                    detail: Key already used for another request
+        '503':
+          $ref: '#/components/responses/AccountServiceUnavailable'
+  /api/activity:
+    get:
+      tags:
+      - Household / 家庭
+      operationId: listActivity
+      summary: List activity / 查看动态
+      description: |
+        Newest first.
+
+        新的在前。
+      parameters:
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - name: cursor
+        in: query
+        schema:
+          type: string
+          maxLength: 128
+      - name: member_id
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        description: |
+          Only this person.
+
+          只看这个人。
+      - $ref: '#/components/parameters/SpaceId'
+      responses:
+        '200':
+          description: |
+            One page.
+
+            一页。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivityPage'
+              example:
+                items:
+                - id: 91
+                  occurred_at: '2026-12-25T06:30:00Z'
+                  operation_id: 0b6f3a52-6c1e-4b7e-9a53-1f0f2f3f7a11
+                  member:
+                    member_id: 31
+                    name: Lin
+                  source: app
+                  action: space.import
+                  entity_type: space
+                  entity_id: '12'
+                  changes: {}
+                next_cursor: null
+        '401':
+          $ref: '#/components/responses/SessionInvalid'
+        '404':
+          description: |
+            The space does not exist or you are not a member.
+
+            空间不存在，或你不是成员。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                space_not_found:
+                  value:
+                    code: space_not_found
+                    params: {}
+                    detail: Space not found
+        '422':
+          description: |
+            `X-Space-Id` is missing; Bad cursor. Start again without one.
+
+            没有带 `X-Space-Id`；cursor 无效，不带它重新读取。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                space_required:
+                  value:
+                    code: space_required
+                    params: {}
+                    detail: X-Space-Id is required
+                activity_cursor_invalid:
+                  value:
+                    code: activity_cursor_invalid
+                    params: {}
+                    detail: Invalid activity cursor
+        '503':
+          $ref: '#/components/responses/AccountServiceUnavailable'
+  /api/trash:
+    get:
+      tags:
+      - Household / 家庭
+      operationId: listTrash
+      summary: List recently deleted / 查看最近删除
+      description: |
+        Newest first.
+
+        新的在前。
+      parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      responses:
+        '200':
+          description: |
+            Deleted records (example from M1).
+
+            已删除的记录（例子来自 M1）。
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TrashEntry'
+              example:
+              - kind: pet_weight
+                id: 5
+                title: 4.1 kg
+                deleted_at: '2026-12-25T06:30:00Z'
+                deleted_by:
+                  member_id: 31
+                  name: Lin
+                purge_at: '2027-01-24T06:30:00Z'
+        '401':
+          $ref: '#/components/responses/SessionInvalid'
+        '404':
+          description: |
+            The space does not exist or you are not a member.
+
+            空间不存在，或你不是成员。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                space_not_found:
+                  value:
+                    code: space_not_found
+                    params: {}
+                    detail: Space not found
+        '422':
+          description: |
+            `X-Space-Id` is missing.
+
+            没有带 `X-Space-Id`。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                space_required:
+                  value:
+                    code: space_required
+                    params: {}
+                    detail: X-Space-Id is required
+        '503':
+          $ref: '#/components/responses/AccountServiceUnavailable'
+  /api/trash/{kind}/{record_id}/restore:
+    post:
+      tags:
+      - Household / 家庭
+      operationId: restoreTrash
+      summary: Restore a deleted record / 恢复已删除的记录
+      description: |
+        Any member can restore it.
+
+        任何成员都能恢复。
+      parameters:
+      - name: kind
+        in: path
+        required: true
+        schema:
+          type: string
+          maxLength: 50
+        description: |
+          `kind` from the list.
+
+          列表里的 `kind`。
+      - name: record_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        description: |
+          `id` from the list.
+
+          列表里的 `id`。
+      - $ref: '#/components/parameters/SpaceId'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204':
+          description: |
+            Restored.
+
+            已恢复。
+        '401':
+          $ref: '#/components/responses/SessionInvalid'
+        '404':
+          description: |
+            The space does not exist or you are not a member; Already restored, removed for good, or unknown.
+
+            空间不存在，或你不是成员；已恢复、已彻底删除，或不存在。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                space_not_found:
+                  value:
+                    code: space_not_found
+                    params: {}
+                    detail: Space not found
+                trash_not_found:
+                  value:
+                    code: trash_not_found
+                    params: {}
+                    detail: Deleted record not found
+        '409':
+          description: |
+            The write already went through but its result is unavailable. Refresh.
+
+            写入已经成功，但拿不到当时的结果，刷新即可。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                request_already_applied:
+                  value:
+                    code: request_already_applied
+                    params: {}
+                    detail: Already applied, refresh to see the result
+        '422':
+          description: |
+            `X-Space-Id` is missing; The key is not a lowercase UUID; The key was used for a different request.
+
+            没有带 `X-Space-Id`；键不是小写的 UUID；这个键已经用在别的请求上。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                space_required:
+                  value:
+                    code: space_required
+                    params: {}
+                    detail: X-Space-Id is required
+                idempotency_key_invalid:
+                  value:
+                    code: idempotency_key_invalid
+                    params: {}
+                    detail: Idempotency-Key must be a UUID
+                idempotency_key_reused:
+                  value:
+                    code: idempotency_key_reused
+                    params: {}
+                    detail: Key already used for another request
+        '503':
+          $ref: '#/components/responses/AccountServiceUnavailable'
+components:
+  securitySchemes:
+    session:
+      type: http
+      scheme: bearer
+      description: |
+        The session token issued by stock_manager.
+
+        stock_manager 签发的登录令牌。
+  parameters:
+    SpaceId:
+      name: X-Space-Id
+      in: header
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 2147483647
+      description: |
+        The current space.
+
+        当前空间。
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema:
+        type: string
+        format: uuid
+      description: |
+        A new lowercase UUID per write. Send the same one when retrying. The app should always send it. Kept for 7 days. A replayed response has the header `Idempotency-Replayed: true`.
+
+        每次写入用一个新的小写 UUID，重试时用同一个。app 应该每次都带。保留 7 天。重放的返回带有 `Idempotency-Replayed: true`。
+  responses:
+    SessionInvalid:
+      description: |
+        Not signed in, or the session is no longer valid. Go to the sign-in page.
+
+        没有登录，或登录已失效。回到登录页。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            session_invalid:
+              value:
+                code: session_invalid
+                params: {}
+                detail: Missing, invalid or expired session
+    AccountServiceUnavailable:
+      description: |
+        stock_manager cannot be reached. Stay signed in and try again later.
+
+        连不上 stock_manager。保持登录，稍后再试。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            account_service_unavailable:
+              value:
+                code: account_service_unavailable
+                params: {}
+                detail: The account service cannot be reached
+  schemas:
+    Error:
+      type: object
+      properties:
+        code:
+          type: string
+          description: |
+            Stable code. The app decides what to show from this.
+
+            固定的错误码，app 按它决定显示什么。
+        params:
+          type: object
+          additionalProperties: true
+          description: |
+            Extra values for the message. Empty when there are none.
+
+            提示里要用到的值，没有时为空。
+        detail:
+          description: |
+            English text for debugging. Never shown to users.
+
+            给开发看的英文说明，不显示给用户。
+      required:
+      - code
+      - params
+      - detail
+    Space:
+      type: object
+      properties:
+        id:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        kind:
+          type: string
+          enum:
+          - personal
+          - shared
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        member_id:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+          description: |
+            Your own member id in this space.
+
+            你在这个空间里的成员编号。
+        member_count:
+          type: integer
+          minimum: 1
+        can_remove:
+          type: boolean
+          description: |
+            Whether you may remove other members.
+
+            你能不能移除别的成员。
+        imported:
+          type: boolean
+          description: |
+            Whether it was opened from a stock_manager household. Only then can its members be invited directly.
+
+            是不是从 stock_manager 的家庭开启的。只有是的时候才能直接邀请原来的成员。
+      required:
+      - id
+      - kind
+      - name
+      - member_id
+      - member_count
+      - can_remove
+      - imported
+    ImportCandidate:
+      type: object
+      properties:
+        source_space_id:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+          description: |
+            Household id in stock_manager.
+
+            stock_manager 里的家庭编号。
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        member_count:
+          type: integer
+          minimum: 1
+        status:
+          type: string
+          enum:
+          - available
+          - joined
+          - invited
+          - opened
+          description: |
+            `available`: can be opened. `joined`: you are already in it. `invited`: an invitation is waiting for you. `opened`: someone else opened it, ask them for an invitation.
+
+            `available` 可以开启；`joined` 你已经在里面；`invited` 有邀请等你处理；`opened` 别人已经开启，请对方邀请你。
+        space_id:
+          type:
+          - integer
+          - 'null'
+          description: |
+            Set when `joined`.
+
+            `joined` 时有值。
+        invitation_id:
+          type:
+          - integer
+          - 'null'
+          description: |
+            Set when `invited`.
+
+            `invited` 时有值。
+        opened_by:
+          type:
+          - string
+          - 'null'
+          description: |
+            Set when `invited` or `opened`. The name of the person who opened it, or of whoever took over after they left.
+
+            `invited` 和 `opened` 时有值：开启的人的名字；对方已退出时，是接手的人。
+      required:
+      - source_space_id
+      - name
+      - member_count
+      - status
+      - space_id
+      - invitation_id
+      - opened_by
+    ImportResult:
+      type: object
+      properties:
+        source_space_id:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        status:
+          type: string
+          enum:
+          - opened
+          - joined
+          - already_opened
+          - not_found
+          description: |
+            `opened`: opened now. `joined`: you were already in it. `already_opened`: someone else opened it first. `not_found`: not one of your shared households.
+
+            `opened` 这次开启成功；`joined` 你本来就在里面；`already_opened` 别人先开启了；`not_found` 不是你加入的家庭。
+        space:
+          oneOf:
+          - $ref: '#/components/schemas/Space'
+          - type: 'null'
+          description: |
+            Set when `opened` or `joined`.
+
+            `opened` 和 `joined` 时有值。
+        opened_by:
+          type:
+          - string
+          - 'null'
+          description: |
+            Set when `already_opened`.
+
+            `already_opened` 时有值。
+      required:
+      - source_space_id
+      - status
+      - space
+      - opened_by
+    InviteCandidate:
+      type: object
+      properties:
+        account_id:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        name:
+          type: string
+          minLength: 1
+          maxLength: 30
+        color:
+          type: string
+          pattern: ^#[0-9A-Fa-f]{6}$
+        invite_id:
+          type:
+          - integer
+          - 'null'
+          description: |
+            The pending invitation, if this person already has one.
+
+            已经有待处理的邀请时，是那条邀请的编号。
+      required:
+      - account_id
+      - name
+      - color
+      - invite_id
+    Invite:
+      type: object
+      properties:
+        id:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        type:
+          type: string
+          enum:
+          - member
+          - code
+        status:
+          type: string
+          enum:
+          - pending
+          description: |
+            Only pending invitations are listed.
+
+            只列出待处理的邀请。
+        account_id:
+          type:
+          - integer
+          - 'null'
+        name:
+          type:
+          - string
+          - 'null'
+        color:
+          type:
+          - string
+          - 'null'
+        code:
+          type:
+          - string
+          - 'null'
+          pattern: ^[2-9A-HJ-NP-Z]{8}$
+          description: |
+            Only returned when the code is created. It cannot be read again.
+
+            只在生成时返回一次，之后读不到。
+        invited_by:
+          oneOf:
+          - type: object
+            properties:
+              member_id:
+                type: integer
+                minimum: 1
+                maximum: 2147483647
+              name:
+                type: string
+                minLength: 1
+                maxLength: 30
+            required:
+            - member_id
+            - name
+          - type: 'null'
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+          description: |
+            Codes expire after 7 days. Invitations to a member stay until answered or withdrawn, so this is null.
+
+            邀请码 7 天后过期。直接发给成员的邀请一直有效，直到对方处理或被撤回，所以是 null。
+      required:
+      - id
+      - type
+      - status
+      - account_id
+      - name
+      - color
+      - code
+      - invited_by
+      - created_at
+      - expires_at
+    Invitation:
+      type: object
+      properties:
+        id:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        space_name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        member_count:
+          type: integer
+          minimum: 1
+        invited_by_name:
+          type:
+          - string
+          - 'null'
+        created_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - space_name
+      - member_count
+      - invited_by_name
+      - created_at
+    Member:
+      type: object
+      properties:
+        id:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        name:
+          type: string
+          minLength: 1
+          maxLength: 30
+        color:
+          type: string
+          pattern: ^#[0-9A-Fa-f]{6}$
+        position:
+          type: integer
+          minimum: 0
+        joined_at:
+          type: string
+          format: date-time
+        archived:
+          type: boolean
+          description: |
+            True after the person left or was removed.
+
+            对方退出或被移除后为 true。
+      required:
+      - id
+      - name
+      - color
+      - position
+      - joined_at
+      - archived
+    DesignParameters:
+      type: object
+      properties:
+        freezer_limit_days:
+          type: integer
+          minimum: 1
+          maximum: 90
+          default: 3
+          description: |
+            Days a frozen portion is kept.
+
+            冷冻分份保存几天。
+        thawed_limit_hours:
+          type: integer
+          minimum: 1
+          maximum: 72
+          default: 24
+          description: |
+            Hours a thawed portion is kept in the fridge.
+
+            解冻后在冷藏里保存几小时。
+        leftover_reminder_minutes:
+          type: integer
+          minimum: 5
+          maximum: 240
+          default: 15
+          description: |
+            Minutes after pickup time before asking for the leftover.
+
+            过了收碗时间几分钟后提醒填剩余量。
+        unrecorded_meal_reminder_minutes:
+          type: integer
+          minimum: 15
+          maximum: 360
+          default: 60
+          description: |
+            Minutes after a planned meal before asking whether it was recorded.
+
+            过了计划时间几分钟后提醒记这一顿。
+        medicine_low_stock_days:
+          type: integer
+          minimum: 1
+          maximum: 60
+          default: 7
+          description: |
+            Remind when medicine left covers fewer days than this.
+
+            药剩余不到几天用量时提醒。
+        due_date_reminder_days:
+          type: array
+          items:
+            type: integer
+            minimum: 0
+            maximum: 60
+          minItems: 1
+          maxItems: 5
+          uniqueItems: true
+          default:
+          - 7
+          - 1
+          description: |
+            Days before a vaccine or checkup to remind.
+
+            疫苗、体检到期前几天提醒。
+        follow_up_reminder_days:
+          type: integer
+          minimum: 0
+          maximum: 14
+          default: 1
+          description: |
+            Days before a follow-up visit to remind.
+
+            复诊前几天提醒。
+        vomit_link_hours:
+          type: integer
+          minimum: 1
+          maximum: 24
+          default: 3
+          description: |
+            A vomiting record is linked to a meal within this many hours before it.
+
+            呕吐记录关联之前几小时内的那一顿。
+      required:
+      - freezer_limit_days
+      - thawed_limit_hours
+      - leftover_reminder_minutes
+      - unrecorded_meal_reminder_minutes
+      - medicine_low_stock_days
+      - due_date_reminder_days
+      - follow_up_reminder_days
+      - vomit_link_hours
+    HouseholdSettings:
+      type: object
+      properties:
+        timezone:
+          type:
+          - string
+          - 'null'
+          description: |
+            IANA time zone. Null until the app sets it, and treated as UTC until then.
+
+            IANA 时区。app 设置之前是 null，按 UTC 处理。
+        day_start_hour:
+          type: integer
+          minimum: 0
+          maximum: 23
+          default: 4
+          description: |
+            Hour the day starts, in household time. A change only affects new records.
+
+            一天从几点开始，按家庭时区。改动只影响新记录。
+        toppers_count_as_treats:
+          type: boolean
+          default: true
+          description: |
+            Whether toppers count towards the treat limit.
+
+            辅料是否计入零食上限。
+        use_bowl_tare:
+          type: boolean
+          default: false
+          description: |
+            Whether leftovers are weighed with the bowl.
+
+            剩余量是否用碗重计算。
+        design_parameters:
+          $ref: '#/components/schemas/DesignParameters'
+      required:
+      - timezone
+      - day_start_hour
+      - toppers_count_as_treats
+      - use_bowl_tare
+      - design_parameters
+    HouseholdSettingsPatch:
+      type: object
+      properties:
+        day_start_hour:
+          type: integer
+          minimum: 0
+          maximum: 23
+          default: 4
+          description: |
+            Hour the day starts, in household time. A change only affects new records.
+
+            一天从几点开始，按家庭时区。改动只影响新记录。
+        toppers_count_as_treats:
+          type: boolean
+          default: true
+          description: |
+            Whether toppers count towards the treat limit.
+
+            辅料是否计入零食上限。
+        use_bowl_tare:
+          type: boolean
+          default: false
+          description: |
+            Whether leftovers are weighed with the bowl.
+
+            剩余量是否用碗重计算。
+        design_parameters:
+          type: object
+          properties:
+            freezer_limit_days:
+              type: integer
+              minimum: 1
+              maximum: 90
+            thawed_limit_hours:
+              type: integer
+              minimum: 1
+              maximum: 72
+            leftover_reminder_minutes:
+              type: integer
+              minimum: 5
+              maximum: 240
+            unrecorded_meal_reminder_minutes:
+              type: integer
+              minimum: 15
+              maximum: 360
+            medicine_low_stock_days:
+              type: integer
+              minimum: 1
+              maximum: 60
+            due_date_reminder_days:
+              type: array
+              items:
+                type: integer
+                minimum: 0
+                maximum: 60
+              minItems: 1
+              maxItems: 5
+              uniqueItems: true
+            follow_up_reminder_days:
+              type: integer
+              minimum: 0
+              maximum: 14
+            vomit_link_hours:
+              type: integer
+              minimum: 1
+              maximum: 24
+          additionalProperties: false
+          minProperties: 1
+        timezone:
+          type: string
+          description: |
+            IANA time zone, for example `Asia/Tokyo`.
+
+            IANA 时区，如 `Asia/Tokyo`。
+      additionalProperties: false
+      minProperties: 1
+    ActivityEntry:
+      type: object
+      properties:
+        id:
+          type: integer
+        occurred_at:
+          type: string
+          format: date-time
+        operation_id:
+          type: string
+          format: uuid
+          description: |
+            Entries made by one action share this id.
+
+            同一次操作产生的几条动态，这个编号相同。
+        member:
+          oneOf:
+          - type: object
+            properties:
+              member_id:
+                type: integer
+                minimum: 1
+                maximum: 2147483647
+              name:
+                type: string
+                minLength: 1
+                maxLength: 30
+            required:
+            - member_id
+            - name
+          - type: 'null'
+        source:
+          type: string
+          enum:
+          - app
+          - system
+        action:
+          type: string
+          description: |
+            In M0: `space.create`, `space.import`, `space.rename`, `space.invite_create`, `space.invite_cancel`, `space.join`, `space.leave`, `space.remove`, `member.update`, `settings.update`, `trash.restore`. More are added later, so the app must accept unknown values.
+
+            M0 有上面列出的这些；以后会增加，app 遇到不认识的值不能报错。
+        entity_type:
+          type: string
+        entity_id:
+          type: string
+        changes:
+          type: object
+          additionalProperties: true
+      required:
+      - id
+      - occurred_at
+      - operation_id
+      - member
+      - source
+      - action
+      - entity_type
+      - entity_id
+      - changes
+    ActivityPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ActivityEntry'
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          description: |
+            Pass it as `cursor` to get older entries. Null on the last page.
+
+            作为 `cursor` 传回来取更早的动态；最后一页是 null。
+      required:
+      - items
+      - next_cursor
+    TrashEntry:
+      type: object
+      properties:
+        kind:
+          type: string
+          description: |
+            Kind of record. M0 has no records that can be deleted, so the list is empty until M1.
+
+            记录的种类。M0 还没有能删除的记录，到 M1 才会有内容。
+        id:
+          type: integer
+        title:
+          type: string
+        deleted_at:
+          type: string
+          format: date-time
+        deleted_by:
+          oneOf:
+          - type: object
+            properties:
+              member_id:
+                type: integer
+                minimum: 1
+                maximum: 2147483647
+              name:
+                type: string
+                minLength: 1
+                maxLength: 30
+            required:
+            - member_id
+            - name
+          - type: 'null'
+        purge_at:
+          type: string
+          format: date-time
+          description: |
+            Removed for good at this time, 30 days after deletion.
+
+            到这个时间彻底删除，即删除后 30 天。
+      required:
+      - kind
+      - id
+      - title
+      - deleted_at
+      - deleted_by
+      - purge_at
