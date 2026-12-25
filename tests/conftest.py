@@ -17,6 +17,7 @@ def isolate_environment(monkeypatch):
     monkeypatch.setattr(db, "load_dotenv", lambda *args: False)
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.delenv("API_DOCS_ENABLED", raising=False)
+    monkeypatch.setenv("STOCK_MANAGER_URL", "http://stock-manager.test")
 
 
 def pytest_sessionstart():

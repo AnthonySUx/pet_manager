@@ -16,6 +16,8 @@ cp .env.example .env
 
 替换 `.env` 中的两处密码占位值。应用密码在 `MYSQL_PASSWORD` 和 `DATABASE_URL` 中使用同一个值。URL 中的保留字符需要进行百分号编码（percent-encoding）。Compose 将 MySQL 8.4 绑定到 `127.0.0.1:3308`。命名卷会在停机后保留数据和凭据。
 
+将 `STOCK_MANAGER_URL` 设为 Stock Manager 的基础 URL。两个 API 都在本机运行时用 `http://127.0.0.1:8000`。在 Docker 中使用 API 容器能访问的 URL。该 URL 必须使用 HTTP 或 HTTPS，且不能带用户凭据、查询参数或片段。Pet Manager 启动时要求提供此配置。公开的 `/health` 端点不会请求 Stock Manager。
+
 ```sh
 docker compose up --wait mysql
 python -m alembic upgrade head
