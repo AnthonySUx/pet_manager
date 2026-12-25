@@ -122,6 +122,8 @@ As a member of the family, I want to share one set of records with everyone, see
 - If reading from stock\_manager fails, enter the personal space as usual and suggest importing later.
 - The rules for removing members, leaving and passing on permissions are the same as in stock\_manager: when the creator leaves, the right to remove members passes to whoever joined first. When the last person leaves, the household and its records are deleted. No one can be invited to a personal space, and it cannot be left.
 - Removing a member requires your own password, as in stock\_manager. The app gives the password directly to stock\_manager for checking. The pet backend only receives a confirmation that is valid for 5 minutes (see "How shared accounts work").
+- Old invitations cannot be used to come back. When someone joins in any way, the invitations sent to them for that household end. When someone leaves or is removed, the unused codes they created also end. A code created by someone else works for anyone who has it, so after removing a member the app offers to review the unused codes.
+- If a name is already taken when someone joins, a number is added, such as "Lin（2）". If someone joins at the moment the last person confirms leaving, the household is not deleted and that person just leaves.
 
 **Records**
 
@@ -619,7 +621,7 @@ Business tables carry space\_id and are isolated automatically the way stock\_ma
 | --- | --- | --- |
 | spaces | kind (personal / shared), name, created\_by\_account\_id, remover\_account\_id, source\_space\_id (nullable, unique) | Personal spaces and households. source\_space\_id only notes which stock\_manager household it was imported from, to avoid opening it twice. Nothing is synced |
 | members | space\_id, account\_id, name, color, position, joined\_at, archived\_at | Members, same structure as stock\_manager, without a PIN |
-| space\_invites | space\_id, code\_hash (nullable), account\_id (nullable), name / color (nullable), invited\_by, status (pending / accepted / declined / cancelled), expires\_at (nullable) | Two kinds: an 8-character code (valid 7 days, used once), or sent directly to an account (with the name and colour that person has in the stock\_manager household; valid until answered or withdrawn) |
+| space\_invites | space\_id, code\_hash (nullable), account\_id (nullable), name / color (nullable), invited\_by, status (pending / accepted / declined / cancelled), expires\_at (nullable) | Two kinds: an 8-character code (valid 7 days, used once), or sent directly to an account (with the name and colour that person has in the stock\_manager household; valid until answered, withdrawn, or the person joins another way) |
 | shopping\_items | product\_id (nullable), name, quantity, unit, source (manual / forecast / retired\_toy), checked\_at, done\_at, member\_id | Shopping list, modelled on stock\_manager's restock |
 | household\_settings | timezone, day\_start\_hour (default 4), toppers\_count\_as\_treats (default on), use\_bowl\_tare (default off), design parameters | Day boundary and household settings |
 | pets | name, species (default cat), breed, sex, birth\_date, birth\_date\_estimated, neutered, clinic\_name, allergies, conditions, archived\_at | Several cats |

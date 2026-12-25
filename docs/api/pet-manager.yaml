@@ -165,14 +165,19 @@ paths:
                     detail: Already applied, refresh to see the result
         '422':
           description: |
-            A field is missing or invalid. The key is not a lowercase UUID. The key was used for a different request.
+            Not an IANA time zone. A field is missing or invalid. The key is not a lowercase UUID. The key was used for a different request.
 
-            字段缺少或不合规。键不是小写的 UUID。这个键已经用在别的请求上。
+            不是有效的 IANA 时区。字段缺少或不合规。键不是小写的 UUID。这个键已经用在别的请求上。
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               examples:
+                timezone_invalid:
+                  value:
+                    code: timezone_invalid
+                    params: {}
+                    detail: Unknown time zone
                 validation_error:
                   value:
                     code: validation_error
@@ -450,14 +455,19 @@ paths:
                     detail: Already applied, refresh to see the result
         '422':
           description: |
-            A field is missing or invalid. The key is not a lowercase UUID. The key was used for a different request.
+            Not an IANA time zone. A field is missing or invalid. The key is not a lowercase UUID. The key was used for a different request.
 
-            字段缺少或不合规。键不是小写的 UUID。这个键已经用在别的请求上。
+            不是有效的 IANA 时区。字段缺少或不合规。键不是小写的 UUID。这个键已经用在别的请求上。
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               examples:
+                timezone_invalid:
+                  value:
+                    code: timezone_invalid
+                    params: {}
+                    detail: Unknown time zone
                 validation_error:
                   value:
                     code: validation_error
@@ -487,9 +497,9 @@ paths:
       operationId: joinSpace
       summary: Join with a code / 用邀请码加入
       description: |
-        Spaces around the code and letter case do not matter. Your name comes from your account.
+        Spaces around the code and letter case do not matter. Your name comes from your account. If someone in the household already has that name, a number is added, such as `Lin（2）`. The result never exceeds 30 characters. A pending invitation sent to you for this household ends.
 
-        邀请码前后的空格和大小写不影响。名字用你账号的名字。
+        邀请码前后的空格和大小写不影响。名字用你账号的名字。如果家里已经有人用这个名字，会自动加编号，如 `Lin（2）`，总长不超过 30 个字。发给你的、这个家庭的待处理邀请同时失效。
       parameters:
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -590,9 +600,9 @@ paths:
       operationId: leaveSpace
       summary: Leave a household / 退出家庭
       description: |
-        If the creator leaves, the right to remove members passes to whoever joined first. When the last person leaves, the household and all its records are deleted for good, so that needs `delete_household: true`.
+        If the creator leaves, the right to remove members passes to whoever joined first. When the last person leaves, the household and all its records are deleted for good, so that needs `delete_household: true`. The server checks again at that moment. If someone else is still in the household, or has just joined, nothing is deleted and you only leave, even with `delete_household: true`. Unused codes you created stop working.
 
-        创建人退出时，移除成员的权限转给最早加入的人。最后一个人退出时，家庭和全部记录会彻底删除，所以要带 `delete_household: true`。
+        创建人退出时，移除成员的权限转给最早加入的人。最后一个人退出时，家庭和全部记录会彻底删除，所以要带 `delete_household: true`。服务器在那一刻会再查一次。如果家里还有别人，或刚好有人加入，就算带了 `delete_household: true` 也不会删除，只是你自己退出。你生成的、还没用的邀请码全部失效。
       parameters:
       - name: space_id
         in: path
@@ -709,9 +719,9 @@ paths:
       operationId: removeMember
       summary: Remove a member / 移除成员
       description: |
-        Get a confirmation from stock_manager first (`POST /api/account/confirmations`). The password is never sent here. stock_manager is not affected.
+        Get a confirmation from stock_manager first (`POST /api/account/confirmations`). The password is never sent here. stock_manager is not affected. Unused codes this person created stop working. A code created by someone else works for anyone who has it, so after a removal the app should offer to review pending codes.
 
-        先向 stock_manager 要确认凭证（`POST /api/account/confirmations`），密码不发到这里。stock_manager 的家庭不受影响。
+        先向 stock_manager 要确认凭证（`POST /api/account/confirmations`），密码不发到这里。stock_manager 的家庭不受影响。对方生成的、还没用的邀请码全部失效。别人生成的邀请码谁拿到都能用，所以移除后 app 应该提示检查还没用的邀请码。
       parameters:
       - name: space_id
         in: path
@@ -815,14 +825,24 @@ paths:
                     detail: Already applied, refresh to see the result
         '422':
           description: |
-            The key is not a lowercase UUID. The key was used for a different request.
+            A parameter is missing or invalid. The key is not a lowercase UUID. The key was used for a different request.
 
-            键不是小写的 UUID。这个键已经用在别的请求上。
+            参数缺少或不合规。键不是小写的 UUID。这个键已经用在别的请求上。
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               examples:
+                validation_error:
+                  value:
+                    code: validation_error
+                    params:
+                      errors:
+                      - loc:
+                        - header
+                        - X-Action-Confirmation
+                        type: missing
+                    detail: Invalid request
                 idempotency_key_invalid:
                   value:
                     code: idempotency_key_invalid
@@ -1283,9 +1303,9 @@ paths:
       operationId: acceptInvitation
       summary: Accept an invitation / 接受邀请
       description: |
-        Your name and colour are the ones from the stock_manager household.
+        Your name and colour are the ones from the stock_manager household. If someone in the household already has that name, a number is added, such as `Lin（2）`. The result never exceeds 30 characters. All other pending invitations sent to you for this household end. An invitation can be accepted once, so it cannot be used to come back after a removal.
 
-        名字和颜色用 stock_manager 那个家庭里的。
+        名字和颜色用 stock_manager 那个家庭里的。如果家里已经有人用这个名字，会自动加编号，如 `Lin（2）`，总长不超过 30 个字。发给你的、这个家庭的其他待处理邀请同时失效。每条邀请只能接受一次，所以被移除后不能用它回来。
       parameters:
       - name: invitation_id
         in: path
@@ -1336,14 +1356,19 @@ paths:
                     detail: Invitation not found
         '409':
           description: |
-            The write already went through but its result is unavailable. Refresh.
+            You are already in this household. The write already went through but its result is unavailable. Refresh.
 
-            写入已经成功，但拿不到当时的结果，刷新即可。
+            你已经在这个家庭里。写入已经成功，但拿不到当时的结果，刷新即可。
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
               examples:
+                already_member:
+                  value:
+                    code: already_member
+                    params: {}
+                    detail: Account already belongs to this space
                 request_already_applied:
                   value:
                     code: request_already_applied
@@ -1956,9 +1981,9 @@ paths:
                     detail: Space not found
         '422':
           description: |
-            `X-Space-Id` is missing. Bad cursor. Start again without one.
+            `X-Space-Id` is missing. Bad cursor. Start again without one. A parameter is missing or invalid.
 
-            没有带 `X-Space-Id`。cursor 无效，不带它重新读取。
+            没有带 `X-Space-Id`。cursor 无效，不带它重新读取。参数缺少或不合规。
           content:
             application/json:
               schema:
@@ -1974,6 +1999,16 @@ paths:
                     code: activity_cursor_invalid
                     params: {}
                     detail: Invalid activity cursor
+                validation_error:
+                  value:
+                    code: validation_error
+                    params:
+                      errors:
+                      - loc:
+                        - query
+                        - limit
+                        type: less_than_equal
+                    detail: Invalid request
         '503':
           $ref: '#/components/responses/AccountServiceUnavailable'
   /api/trash:
@@ -2477,9 +2512,9 @@ components:
           - 'null'
           format: date-time
           description: |
-            Codes expire after 7 days. Invitations to a member stay until answered or withdrawn, so this is null.
+            Codes expire after 7 days. Invitations to a member stay until answered, withdrawn, or the person joins another way, so this is null.
 
-            邀请码 7 天后过期。直接发给成员的邀请一直有效，直到对方处理或被撤回，所以是 null。
+            邀请码 7 天后过期。直接发给成员的邀请一直有效，直到对方处理、被撤回，或对方用别的方式加入，所以是 null。
       required:
       - id
       - type
@@ -2691,21 +2726,18 @@ components:
           type: integer
           minimum: 0
           maximum: 23
-          default: 4
           description: |
             Hour the day starts, in household time. A change only affects new records.
 
             一天从几点开始，按家庭时区。改动只影响新记录。
         toppers_count_as_treats:
           type: boolean
-          default: true
           description: |
             Whether toppers count towards the treat limit.
 
             辅料是否计入零食上限。
         use_bowl_tare:
           type: boolean
-          default: false
           description: |
             Whether leftovers are weighed with the bowl.
 
