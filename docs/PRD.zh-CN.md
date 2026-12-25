@@ -122,6 +122,8 @@ MVP 不做：狗的档案和健康标准、硬件导入、AI 识别、Android。
 - 读取 stock\_manager 失败时照常进入个人空间，提示稍后再导入。
 - 移除成员、退出和转交权限的规则同 stock\_manager：创建人退出时，移除权限转给最早加入的人；最后一个人退出时，家庭和里面的记录一起删除。个人空间不能邀请别人，也不能退出。
 - 移除成员要输入自己的密码，和 stock\_manager 一样。密码由 app 直接交给 stock\_manager 验证，宠物后端只收到一张 5 分钟内有效的确认凭证（见「共用账号怎么做」）。
+- 旧邀请不能用来重新加入：不管用哪种方式加入，发给这个人的、这个家庭的邀请都失效。退出或被移除时，对方生成的、还没用的邀请码也失效。别人生成的邀请码谁拿到都能用，所以移除成员后提示检查还没用的邀请码。
+- 加入时名字和别人重复，自动加编号，如「小林（2）」。最后一个人确认退出的那一刻，如果刚好有人加入，家庭不删除，只是自己退出。
 
 **记录**
 
@@ -619,7 +621,7 @@ app 里用到的每个标准数值都至少有两个独立来源（行业指南�
 | --- | --- | --- |
 | spaces | kind（personal / shared）, name, created\_by\_account\_id, remover\_account\_id, source\_space\_id（可空，唯一） | 个人空间和家庭。source\_space\_id 只记从 stock\_manager 哪个家庭导入，用来避免重复开启，不做同步 |
 | members | space\_id, account\_id, name, color, position, joined\_at, archived\_at | 成员，结构同 stock\_manager；不带 PIN |
-| space\_invites | space\_id, code\_hash（可空）, account\_id（可空）, invited\_by, status（pending / accepted / declined / cancelled）, expires\_at | 两种邀请：8 位邀请码（7 天有效，用一次），或直接发给某个账号 |
+| space\_invites | space\_id, code\_hash（可空）, account\_id（可空）, name / color（可空）, invited\_by, status（pending / accepted / declined / cancelled）, expires\_at（可空） | 两种邀请：8 位邀请码（7 天有效，用一次），或直接发给某个账号（记下对方在 stock\_manager 家庭里的名字和颜色，一直有效，直到处理、撤回，或对方用别的方式加入） |
 | shopping\_items | product\_id（可空）, name, quantity, unit, source（manual / forecast / retired\_toy）, checked\_at, done\_at, member\_id | 购物清单，参照 stock\_manager 的 restock |
 | household\_settings | timezone, day\_start\_hour（默认 4）, toppers\_count\_as\_treats（默认开）, use\_bowl\_tare（默认关）, 各项设计参数 | 一天的分界和家庭级设置 |
 | pets | name, species（默认 cat）, breed, sex, birth\_date, birth\_date\_estimated, neutered, clinic\_name, allergies, conditions, archived\_at | 多只猫 |
@@ -680,7 +682,7 @@ app 里用到的每个标准数值都至少有两个独立来源（行业指南�
 | GET | /api/spaces/{id}/invite-candidates | 导入来的家庭里，还没加入宠物 app 的 stock\_manager 成员 |
 | GET / POST / DELETE | /api/spaces/{id}/invites、/api/spaces/{id}/invites/{invite\_id} | 发出的邀请；生成邀请码，或发给勾选的成员；撤回 |
 | POST | /api/spaces/join | 用邀请码加入 |
-| POST | /api/spaces/{id}/leave | 退出；最后一个人退出时删除家庭 |
+| POST | /api/spaces/{id}/leave | 退出；最后一个人退出时删除家庭，要再确认一次 |
 | DELETE | /api/spaces/{id}/members/{member\_id} | 移除成员，只有创建人（或接手的人）可以；要带 stock\_manager 签发的确认凭证 |
 | GET / POST | /api/invitations、/api/invitations/{id}/accept、/decline | 我收到的邀请；加入或拒绝 |
 | GET / PATCH | /api/members、/api/members/{id} | 当前空间的成员；改自己的名字和颜色 |
@@ -688,7 +690,7 @@ app 里用到的每个标准数值都至少有两个独立来源（行业指南�
 | GET / POST | /api/trash、/api/trash/{kind}/{id}/restore | 最近删除；恢复 |
 | GET / POST / PATCH / DELETE | /api/shopping、/api/shopping/{id} | 购物清单；勾选也用 PATCH |
 | POST | /api/shopping/{id}/done | 买到了，转成库存批次 |
-| GET / PUT | /api/household-settings | 时区、一天的分界、设计参数 |
+| GET / PATCH | /api/household-settings | 时区、一天的分界、设计参数 |
 | POST | /api/onboarding | 新手引导一次提交猫、喂饭计划、常吃食物、提醒设置；跳过的项用默认值 |
 | GET / POST / PATCH | /api/pets、/api/pets/{id} | 猫档案，PATCH archived=true 归档 |
 | GET / POST / PATCH / DELETE | /api/pets/{id}/weights | 体重，支持抱猫称重（只存差值） |

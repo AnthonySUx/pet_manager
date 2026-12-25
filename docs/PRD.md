@@ -122,6 +122,8 @@ As a member of the family, I want to share one set of records with everyone, see
 - If reading from stock\_manager fails, enter the personal space as usual and suggest importing later.
 - The rules for removing members, leaving and passing on permissions are the same as in stock\_manager: when the creator leaves, the right to remove members passes to whoever joined first. When the last person leaves, the household and its records are deleted. No one can be invited to a personal space, and it cannot be left.
 - Removing a member requires your own password, as in stock\_manager. The app gives the password directly to stock\_manager for checking. The pet backend only receives a confirmation that is valid for 5 minutes (see "How shared accounts work").
+- Old invitations cannot be used to come back. When someone joins in any way, the invitations sent to them for that household end. When someone leaves or is removed, the unused codes they created also end. A code created by someone else works for anyone who has it, so after removing a member the app offers to review the unused codes.
+- If a name is already taken when someone joins, a number is added, such as "Lin（2）". If someone joins at the moment the last person confirms leaving, the household is not deleted and that person just leaves.
 
 **Records**
 
@@ -619,7 +621,7 @@ Business tables carry space\_id and are isolated automatically the way stock\_ma
 | --- | --- | --- |
 | spaces | kind (personal / shared), name, created\_by\_account\_id, remover\_account\_id, source\_space\_id (nullable, unique) | Personal spaces and households. source\_space\_id only notes which stock\_manager household it was imported from, to avoid opening it twice. Nothing is synced |
 | members | space\_id, account\_id, name, color, position, joined\_at, archived\_at | Members, same structure as stock\_manager, without a PIN |
-| space\_invites | space\_id, code\_hash (nullable), account\_id (nullable), invited\_by, status (pending / accepted / declined / cancelled), expires\_at | Two kinds: an 8-character code (valid 7 days, used once), or sent directly to an account |
+| space\_invites | space\_id, code\_hash (nullable), account\_id (nullable), name / color (nullable), invited\_by, status (pending / accepted / declined / cancelled), expires\_at (nullable) | Two kinds: an 8-character code (valid 7 days, used once), or sent directly to an account (with the name and colour that person has in the stock\_manager household; valid until answered, withdrawn, or the person joins another way) |
 | shopping\_items | product\_id (nullable), name, quantity, unit, source (manual / forecast / retired\_toy), checked\_at, done\_at, member\_id | Shopping list, modelled on stock\_manager's restock |
 | household\_settings | timezone, day\_start\_hour (default 4), toppers\_count\_as\_treats (default on), use\_bowl\_tare (default off), design parameters | Day boundary and household settings |
 | pets | name, species (default cat), breed, sex, birth\_date, birth\_date\_estimated, neutered, clinic\_name, allergies, conditions, archived\_at | Several cats |
@@ -680,7 +682,7 @@ DELETE in the table below moves records to "Recently deleted", where they can be
 | GET | /api/spaces/{id}/invite-candidates | For an imported household, the stock\_manager members not yet in the pet app |
 | GET / POST / DELETE | /api/spaces/{id}/invites, /api/spaces/{id}/invites/{invite\_id} | Sent invitations; create a code or send to ticked members; withdraw |
 | POST | /api/spaces/join | Join with a code |
-| POST | /api/spaces/{id}/leave | Leave; the household is deleted when the last person leaves |
+| POST | /api/spaces/{id}/leave | Leave; the household is deleted when the last person leaves, after a second confirmation |
 | DELETE | /api/spaces/{id}/members/{member\_id} | Remove a member, only by the creator (or whoever took over); needs a confirmation signed by stock\_manager |
 | GET / POST | /api/invitations, /api/invitations/{id}/accept, /decline | Invitations I received; join or decline |
 | GET / PATCH | /api/members, /api/members/{id} | Members of the current space; change my own name and colour |
@@ -688,7 +690,7 @@ DELETE in the table below moves records to "Recently deleted", where they can be
 | GET / POST | /api/trash, /api/trash/{kind}/{id}/restore | Recently deleted; restore |
 | GET / POST / PATCH / DELETE | /api/shopping, /api/shopping/{id} | Shopping list; ticking also uses PATCH |
 | POST | /api/shopping/{id}/done | Bought, turned into a stock batch |
-| GET / PUT | /api/household-settings | Time zone, day boundary, design parameters |
+| GET / PATCH | /api/household-settings | Time zone, day boundary, design parameters |
 | POST | /api/onboarding | Submits cats, feeding plan, usual food and reminder settings at once; defaults for skipped items |
 | GET / POST / PATCH | /api/pets, /api/pets/{id} | Cat profiles; PATCH archived=true to archive |
 | GET / POST / PATCH / DELETE | /api/pets/{id}/weights | Weight, with weighing while holding the cat (only the difference is stored) |

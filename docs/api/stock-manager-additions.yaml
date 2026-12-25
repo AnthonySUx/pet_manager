@@ -1,0 +1,393 @@
+openapi: 3.1.0
+info:
+  title: stock_manager additions for Pet Manager (M0)
+  version: 0.1.0
+  license:
+    name: PolyForm Noncommercial 1.0.0
+    url: https://polyformproject.org/licenses/noncommercial/1.0.0
+  description: |
+    Three endpoints to add to stock_manager. Its existing endpoints do not change. Errors use its existing format.
+
+    要加到 stock_manager 的三个接口。现有接口不变，错误格式沿用现有的。
+servers:
+- url: http://localhost:8000
+  description: Local stock_manager / 本机的 stock_manager
+security:
+- session: []
+tags:
+- name: Spaces / 空间
+- name: Accounts / 账号
+- name: Internal / 内部
+paths:
+  /api/spaces/{space_id}/members:
+    get:
+      tags:
+      - Spaces / 空间
+      operationId: listSpaceMembers
+      summary: List members with account ids / 列出带账号编号的成员
+      description: |
+        Called by the Pet Manager backend with the user's own session token. Archived members and members without an account are left out. Never returns email addresses.
+
+        由 Pet Manager 后端用用户自己的登录令牌调用。不含已移除的和没有账号的成员，不返回邮箱。
+      parameters:
+      - name: space_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        description: |
+          stock_manager space id.
+
+          stock_manager 的空间编号。
+      responses:
+        '200':
+          description: |
+            Members.
+
+            成员。
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    account_id:
+                      type: integer
+                      minimum: 1
+                      maximum: 2147483647
+                    name:
+                      type: string
+                      minLength: 1
+                      maxLength: 30
+                    color:
+                      type: string
+                      pattern: ^#[0-9A-Fa-f]{6}$
+                  required:
+                  - account_id
+                  - name
+                  - color
+              example:
+              - account_id: 41
+                name: Lin
+                color: '#007AFF'
+              - account_id: 58
+                name: Mei
+                color: '#FF9500'
+        '401':
+          description: |
+            Not signed in, or the session is no longer valid. Go to the sign-in page.
+
+            没有登录，或登录已失效。回到登录页。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                session_invalid:
+                  value:
+                    code: session_invalid
+                    params: {}
+                    detail: Missing, invalid or expired session
+        '404':
+          description: |
+            The space does not exist or you are not a member.
+
+            空间不存在，或你不是成员。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                space_not_found:
+                  value:
+                    code: space_not_found
+                    params: {}
+                    detail: Space not found
+  /api/account/confirmations:
+    post:
+      tags:
+      - Accounts / 账号
+      operationId: createConfirmation
+      summary: Confirm the password for one action / 为一个操作确认密码
+      description: |
+        Called by the app. Returns a signed JWT (HS256) that Pet Manager accepts for this action only, for 5 minutes. Claims: `iss` = `stock_manager`, `aud` = `pet_manager`, `sub` = account id as a string, `action`, `space_id`, `member_id`, `iat`, `exp`. stock_manager does not check the space or the member. Pet Manager compares every claim with the request.
+
+        由 app 调用。返回签名的 JWT（HS256），Pet Manager 只在 5 分钟内、只为这一个操作接受。内容：`iss` = `stock_manager`、`aud` = `pet_manager`、`sub` = 字符串形式的账号编号、`action`、`space_id`、`member_id`、`iat`、`exp`。stock_manager 不检查空间和成员，由 Pet Manager 把每一项和请求对照。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                auth_key:
+                  type: string
+                  description: |
+                    Derived from the password on the phone, as for sign-in.
+
+                    在手机上由密码算出，和登录时一样。
+                action:
+                  type: string
+                  const: pet_manager.remove_member
+                space_id:
+                  type: integer
+                  minimum: 1
+                  maximum: 2147483647
+                  description: |
+                    Pet Manager space id.
+
+                    Pet Manager 的空间编号。
+                member_id:
+                  type: integer
+                  minimum: 1
+                  maximum: 2147483647
+                  description: |
+                    Pet Manager member id.
+
+                    Pet Manager 的成员编号。
+              required:
+              - auth_key
+              - action
+              - space_id
+              - member_id
+              additionalProperties: false
+            example:
+              auth_key: <derived key>
+              action: pet_manager.remove_member
+              space_id: 12
+              member_id: 32
+      responses:
+        '201':
+          description: |
+            Confirmed.
+
+            已确认。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  confirmation:
+                    type: string
+                  expires_at:
+                    type: string
+                    format: date-time
+                required:
+                - confirmation
+                - expires_at
+              example:
+                confirmation: <signed JWT>
+                expires_at: '2026-12-25T06:35:00Z'
+        '401':
+          description: |
+            Not signed in, or the session is no longer valid. Go to the sign-in page.
+
+            没有登录，或登录已失效。回到登录页。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                session_invalid:
+                  value:
+                    code: session_invalid
+                    params: {}
+                    detail: Missing, invalid or expired session
+        '404':
+          description: |
+            The service key is not configured, so the endpoint is off.
+
+            没有配置服务密钥，接口关闭。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                not_found:
+                  value:
+                    code: not_found
+                    params: {}
+                    detail: Not Found
+        '422':
+          description: |
+            Wrong password. A field is missing or invalid.
+
+            密码不对。字段缺少或不合规。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                auth_key_invalid:
+                  value:
+                    code: auth_key_invalid
+                    params: {}
+                    detail: Invalid authentication key or salt
+                validation_error:
+                  value:
+                    code: validation_error
+                    params: {}
+                    detail: Invalid account request
+        '429':
+          description: |
+            5 wrong passwords within 15 minutes. `retry_after` is in seconds.
+
+            15 分钟内输错 5 次。`retry_after` 是秒数。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                login_locked:
+                  value:
+                    code: login_locked
+                    params:
+                      retry_after: 540
+                    detail: Too many attempts
+  /api/internal/accounts/exists:
+    post:
+      tags:
+      - Internal / 内部
+      operationId: checkAccountsExist
+      summary: Check which accounts still exist / 查询哪些账号还存在
+      description: |
+        Called by the Pet Manager backend once a night, over the internal network. The public domain returns 404 for `/api/internal/`. Pet Manager deletes data only after a 200 that leaves an id out.
+
+        由 Pet Manager 后端每晚通过内部网络调用。公开域名访问 `/api/internal/` 一律返回 404。只有返回 200 且结果里没有某个编号时，Pet Manager 才清理它的数据。
+      security:
+      - service: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                account_ids:
+                  type: array
+                  items:
+                    type: integer
+                    minimum: 1
+                    maximum: 2147483647
+                  minItems: 1
+                  maxItems: 500
+                  uniqueItems: true
+              required:
+              - account_ids
+              additionalProperties: false
+            example:
+              account_ids:
+              - 41
+              - 58
+      responses:
+        '200':
+          description: |
+            Ids that still exist.
+
+            还存在的编号。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  existing:
+                    type: array
+                    items:
+                      type: integer
+                      minimum: 1
+                      maximum: 2147483647
+                required:
+                - existing
+              example:
+                existing:
+                - 41
+        '401':
+          description: |
+            Wrong service key, or a user token.
+
+            服务密钥不对，或用了用户令牌。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                service_key_invalid:
+                  value:
+                    code: service_key_invalid
+                    params: {}
+                    detail: Invalid service key
+        '404':
+          description: |
+            The service key is not configured, so the endpoint is off.
+
+            没有配置服务密钥，接口关闭。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                not_found:
+                  value:
+                    code: not_found
+                    params: {}
+                    detail: Not Found
+        '422':
+          description: |
+            Empty, or more than 500 ids.
+
+            没有编号，或超过 500 个。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                validation_error:
+                  value:
+                    code: validation_error
+                    params: {}
+                    detail: Invalid request
+components:
+  securitySchemes:
+    session:
+      type: http
+      scheme: bearer
+      description: |
+        The session token issued by stock_manager.
+
+        stock_manager 签发的登录令牌。
+    service:
+      type: http
+      scheme: bearer
+      description: |
+        A key shared only by the two backends. It is a different value from the key that signs confirmations.
+
+        只有两个后端知道的密钥。和签发确认凭证用的不是同一个值。
+  schemas:
+    Error:
+      type: object
+      properties:
+        code:
+          type: string
+          description: |
+            Stable code. The app decides what to show from this.
+
+            固定的错误码，app 按它决定显示什么。
+        params:
+          type: object
+          additionalProperties: true
+          description: |
+            Extra values for the message. Empty when there are none.
+
+            提示里要用到的值，没有时为空。
+        detail:
+          description: |
+            English text for debugging. Never shown to users.
+
+            给开发看的英文说明，不显示给用户。
+      required:
+      - code
+      - params
+      - detail
