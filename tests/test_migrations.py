@@ -11,6 +11,9 @@ from pet_manager.api.models import Base, WriteReceipt
 from pet_manager.api.schema_version import alembic_config
 
 
+EXPECTED_TABLES = {table.name for table in Base.metadata.tables.values()} | {"alembic_version"}
+
+
 def test_single_head():
     assert len(ScriptDirectory.from_config(alembic_config()).get_heads()) == 1
 
@@ -21,7 +24,7 @@ def test_migration_round_trip(database, migrate):
 
     migrate(command.upgrade, "head")
     inspector = inspect(database)
-    assert set(inspector.get_table_names()) == {"alembic_version", "write_receipts"}
+    assert set(inspector.get_table_names()) == EXPECTED_TABLES
     assert inspector.get_pk_constraint("write_receipts")["constrained_columns"] == ["id"]
     assert inspector.get_foreign_keys("write_receipts") == []
     unique = inspector.get_unique_constraints("write_receipts")
@@ -58,7 +61,9 @@ def test_offline_sql(monkeypatch):
     config.output_buffer = StringIO()
     monkeypatch.setenv("DATABASE_URL", "sqlite://")
     command.upgrade(config, "head", sql=True)
-    assert "CREATE TABLE write_receipts" in config.output_buffer.getvalue()
+    sql = config.output_buffer.getvalue()
+    for table in EXPECTED_TABLES:
+        assert f"CREATE TABLE {table} " in sql
 
 
 def test_online_migration_uses_explicit_url(tmp_path, monkeypatch):
@@ -71,6 +76,6 @@ def test_online_migration_uses_explicit_url(tmp_path, monkeypatch):
     engine = database_engine(url)
     try:
         check_schema_current(engine)
-        assert inspect(engine).has_table("write_receipts")
+        assert set(inspect(engine).get_table_names()) == EXPECTED_TABLES
     finally:
         engine.dispose()

@@ -1,13 +1,17 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from threading import Barrier, Lock
+from threading import Barrier, Lock, local
 from typing import Annotated
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
 from fastapi import APIRouter, Depends, Header, Request
+from fastapi.testclient import TestClient
 from pydantic import BaseModel
+from pymysql.err import OperationalError as MySQLOperationalError
 from sqlalchemy import Column, Integer, MetaData, String, Table, event, func, select, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from starlette.responses import JSONResponse, Response
 
@@ -205,43 +209,119 @@ def test_expired_key_can_be_reused(write_client, key, migrated_database):
 
 
 @pytest.mark.parametrize("database", ["file"], indirect=True)
-def test_simultaneous_requests_execute_once(write_client, key, migrated_database):
-    barrier = Barrier(2, timeout=10)
+@pytest.mark.parametrize(("requests", "scenario"), [
+    (2, "fresh"),
+    (6, "first_write_rolls_back"),
+    (6, "expired_key"),
+])
+def test_simultaneous_requests_execute_once(write_client, key, migrated_database, requests, scenario):
+    if scenario == "expired_key":
+        with migrated_database.begin() as connection:
+            connection.execute(WriteReceipt.__table__.insert().values(
+                id=str(uuid4()),
+                account_id=1,
+                request_key=key["Idempotency-Key"],
+                fingerprint="0" * 64,
+                status_code=201,
+                response_json={"value": "expired"},
+                created_at=utcnow() - timedelta(days=8),
+            ))
+
+    barrier = Barrier(requests, timeout=15)
     connections = set()
     lock = Lock()
+    worker = local()
+    business_attempts = 0
 
     def synchronize_claim(connection, _cursor, statement, _params, _context, _many):
-        if statement.startswith("INSERT INTO write_receipts"):
+        upsert = " ON DUPLICATE KEY UPDATE " in statement or " ON CONFLICT " in statement
+        if statement.startswith("INSERT INTO write_receipts") and upsert:
+            # All workers must reach their first upsert with separate connections.
+            # A retry on the same worker must not wait at the barrier again.
+            if not getattr(worker, "entered", False):
+                worker.entered = True
+                with lock:
+                    connections.add(connection.connection.dbapi_connection)
+                barrier.wait()
+
+    def fail_first_write(_connection, _cursor, statement, _params, _context, _many):
+        nonlocal business_attempts
+        if statement.startswith("INSERT INTO test_writes"):
             with lock:
-                connections.add(connection.connection.dbapi_connection)
-            barrier.wait()
+                business_attempts += 1
+                first_write = business_attempts == 1
+            if first_write and scenario == "first_write_rolls_back":
+                raise APIError(409, "test_conflict", "Rejected")
 
     event.listen(migrated_database, "before_cursor_execute", synchronize_claim)
+    event.listen(migrated_database, "after_cursor_execute", fail_first_write)
     try:
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            first = pool.submit(write, write_client, key)
-            second = pool.submit(write, write_client, key)
-            responses = [first.result(timeout=20), second.result(timeout=20)]
+        with ThreadPoolExecutor(max_workers=requests) as pool:
+            futures = [pool.submit(write, write_client, key) for _ in range(requests)]
+            responses = [future.result(timeout=30) for future in futures]
     finally:
         event.remove(migrated_database, "before_cursor_execute", synchronize_claim)
+        event.remove(migrated_database, "after_cursor_execute", fail_first_write)
 
-    assert len(connections) == 2
+    assert len(connections) == requests
     assert count(migrated_database) == count(migrated_database, WriteReceipt) == 1
-    applied, other = sorted(responses, key=lambda response: "Idempotency-Replayed" in response.headers)
-    if applied.status_code == 409:
-        applied, other = other, applied
-    assert applied.status_code == 201, applied.text
-    assert "Idempotency-Replayed" not in applied.headers
-    if other.status_code == 201:
-        assert other.headers["Idempotency-Replayed"] == "true"
-        assert other.json() == applied.json()
-    else:
-        assert other.status_code == 409, other.text
-        assert other.json()["code"] == "request_already_applied"
+    expected_failures = int(scenario == "first_write_rolls_back")
+    assert business_attempts == 1 + expected_failures
+    outcomes = [(response.status_code, response.json()) for response in responses]
+    assert all(response.status_code in (201, 409) for response in responses), outcomes
+
+    applied = [
+        response for response in responses
+        if response.status_code == 201 and "Idempotency-Replayed" not in response.headers
+    ]
+    assert len(applied) == 1, outcomes
+    original = applied[0].json()
+    failures = 0
+    for response in responses:
+        if response.status_code == 201:
+            assert response.json() == original
+            if response is not applied[0]:
+                assert response.headers["Idempotency-Replayed"] == "true"
+        elif response.json()["code"] == "test_conflict":
+            failures += 1
+        else:
+            assert response.json()["code"] == "request_already_applied"
+    assert failures == expected_failures
+
     replay = write(write_client, key)
     assert replay.status_code == 201
     assert replay.headers["Idempotency-Replayed"] == "true"
-    assert replay.json() == applied.json()
+    assert replay.json() == original
+
+
+@pytest.mark.parametrize(("dialect", "error_code", "attempts"), [
+    ("mysql", 1213, 4),
+    ("mysql", 1205, 1),
+    ("sqlite", 1213, 1),
+])
+def test_claim_retry_limit_and_error_filter(app, key, dialect, error_code, attempts):
+    db = Mock(spec=Session)
+    db.info = {"account_id": 1}
+    db.get_bind.return_value.dialect.name = dialect
+    error = OperationalError(None, None, MySQLOperationalError(error_code, "Claim failed"))
+    db.execute.side_effect = error
+    app.dependency_overrides[get_session] = lambda: db
+    router = APIRouter(route_class=WriteRoute)
+    business = Mock()
+
+    @router.post("/claim")
+    @retryable
+    def create(db: Annotated[Session, Depends(get_session)]):
+        return business()
+
+    app.include_router(router)
+    with TestClient(app) as client, pytest.raises(OperationalError) as caught:
+        write(client, key, path="/claim")
+
+    assert caught.value is error
+    assert db.execute.call_count == attempts
+    assert db.rollback.call_count == attempts - 1
+    business.assert_not_called()
 
 
 @pytest.mark.parametrize(("payload", "expected"), [(Response, b""), (lambda: JSONResponse(None), b"null")])
@@ -263,8 +343,6 @@ def test_empty_200_and_json_null_replay(app, client, key, payload, expected):
 
 
 def test_startup_prunes_only_expired_receipts(write_client, key, migrated_database, app):
-    from fastapi.testclient import TestClient
-
     assert write(write_client, key).status_code == 201
     with migrated_database.begin() as connection:
         connection.execute(update(WriteReceipt).values(created_at=utcnow() - timedelta(days=8)))

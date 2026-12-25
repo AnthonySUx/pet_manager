@@ -3,11 +3,12 @@ import os
 import pytest
 from alembic import command
 from fastapi.testclient import TestClient
-from sqlalchemy import func, inspect, select
+from sqlalchemy import inspect, select
+from sqlalchemy.engine import make_url
 
 from pet_manager.api import db
 from pet_manager.api.main import create_app
-from pet_manager.api.models import WriteReceipt
+from pet_manager.api.models import Base
 from pet_manager.api.schema_version import alembic_config
 
 
@@ -18,6 +19,33 @@ def isolate_environment(monkeypatch):
     monkeypatch.delenv("API_DOCS_ENABLED", raising=False)
 
 
+def pytest_sessionstart():
+    url = os.environ.get("TEST_DATABASE_URL")
+    if not url:
+        return
+    target = make_url(url)
+    if target.get_backend_name() != "mysql":
+        return
+    if not (target.database or "").endswith("_test"):
+        pytest.exit(
+            "TEST_DATABASE_URL must name a MySQL database ending in _test",
+            returncode=pytest.ExitCode.USAGE_ERROR,
+        )
+
+    engine = db.database_engine(target)
+    try:
+        with engine.connect() as connection:
+            tables = set(inspect(connection).get_table_names())
+            for table in Base.metadata.tables.values():
+                if table.name in tables and connection.scalar(select(1).select_from(table).limit(1)):
+                    pytest.exit(
+                        f"TEST_DATABASE_URL contains data in {table.name}. Use a disposable database.",
+                        returncode=pytest.ExitCode.USAGE_ERROR,
+                    )
+    finally:
+        engine.dispose()
+
+
 @pytest.fixture
 def database(request, tmp_path):
     url = os.environ.get("TEST_DATABASE_URL")
@@ -25,13 +53,6 @@ def database(request, tmp_path):
         url = f"sqlite:///{tmp_path / 'concurrent.db'}" if getattr(request, "param", None) else "sqlite://"
     engine = db.database_engine(url)
     try:
-        if engine.dialect.name == "mysql":
-            # The CI migration may have created an empty receipt table already.
-            tables = set(inspect(engine).get_table_names())
-            assert tables <= {"alembic_version", "write_receipts"}, "Use a disposable test database"
-            if "write_receipts" in tables:
-                with engine.connect() as connection:
-                    assert connection.scalar(select(func.count()).select_from(WriteReceipt)) == 0
         yield engine
     finally:
         engine.dispose()

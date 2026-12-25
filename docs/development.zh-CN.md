@@ -41,7 +41,7 @@ python -m ruff check .
 python -m pytest -q --cov --cov-report=term-missing
 ```
 
-要用 MySQL 8.4 跑同一套测试，在终端中将 `PET_MANAGER_TEST_URL` 设为一次性 MySQL 数据库的 URL。该用户需要建表和删表权限。测试会执行迁移回退和写入操作，从终端环境读取测试 URL，跳过 `.env`。
+要用 MySQL 8.4 跑同一套测试，在终端中将 `PET_MANAGER_TEST_URL` 设为一次性 MySQL 数据库的 URL。数据库名必须以 `_test` 结尾，用户需要建表和删表权限。测试会执行迁移回退和写入操作，从终端环境读取测试 URL，跳过 `.env`。
 
 ```sh
 DATABASE_URL="$PET_MANAGER_TEST_URL" python -m alembic upgrade head

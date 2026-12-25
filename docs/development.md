@@ -41,7 +41,7 @@ python -m ruff check .
 python -m pytest -q --cov --cov-report=term-missing
 ```
 
-To run the same suite on MySQL 8.4, set `PET_MANAGER_TEST_URL` in your shell to a disposable MySQL database URL whose user can create and drop tables. The suite performs migration downgrades and writes. It reads the test URL from the shell and skips loading `.env`.
+To run the same suite on MySQL 8.4, set `PET_MANAGER_TEST_URL` in your shell to a disposable MySQL database URL. The database name must end in `_test` and the user must be able to create and drop tables. The suite performs migration downgrades and writes. It reads the test URL from the shell and skips loading `.env`.
 
 ```sh
 DATABASE_URL="$PET_MANAGER_TEST_URL" python -m alembic upgrade head

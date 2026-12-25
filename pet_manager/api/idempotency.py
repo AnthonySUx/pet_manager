@@ -15,6 +15,7 @@ from sqlalchemy import JSON, delete, select, update
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse, Response
@@ -24,6 +25,8 @@ from pet_manager.api.models import WriteReceipt, utcnow
 
 logger = logging.getLogger(__name__)
 _RETENTION = timedelta(days=7)
+_MYSQL_DEADLOCK = 1213
+_MAX_CLAIM_ATTEMPTS = 4
 _request: ContextVar[Request | None] = ContextVar("retry_request", default=None)
 
 
@@ -60,25 +63,37 @@ def _claim(request: Request, body: bytes, db: Session) -> Response | None:
         fingerprint=digest.hexdigest(), created_at=now,
     )
     # Acquire the unique key before reading it so a concurrent request waits for the write.
-    if db.get_bind().dialect.name == "mysql":
+    is_mysql = db.get_bind().dialect.name == "mysql"
+    if is_mysql:
         statement = mysql_insert(table).values(**values).on_duplicate_key_update(request_key=key)
     else:
         statement = sqlite_insert(table).values(**values).on_conflict_do_nothing(
             index_elements=["account_id", "request_key"],
         )
-    db.execute(statement)
-    row = db.execute(select(table, table.c.response_json.is_(None).label("empty_response")).where(
+    lookup = select(table, table.c.response_json.is_(None).label("empty_response")).where(
         table.c.account_id == account_id, table.c.request_key == key,
-    ).with_for_update()).one()
+    ).with_for_update()
+    for attempt in range(1, _MAX_CLAIM_ATTEMPTS + 1):
+        try:
+            db.execute(statement)
+            row = db.execute(lookup).one()
+            expired = row.created_at <= now - _RETENTION
+            if expired:
+                # A new receipt ID prevents a late response from overwriting the replacement.
+                db.execute(delete(table).where(table.c.id == row.id))
+                db.execute(table.insert().values(**values))
+            break
+        except OperationalError as exc:
+            if (
+                not is_mysql
+                or exc.orig.args[:1] != (_MYSQL_DEADLOCK,)
+                or attempt == _MAX_CLAIM_ATTEMPTS
+            ):
+                raise
+            # InnoDB aborted the transaction, so retry only the receipt claim on a clean session.
+            db.rollback()
 
-    if row.id == receipt_id:
-        request.state.pending_receipt = db, receipt_id
-        return None
-    if row.created_at <= now - _RETENTION:
-        # A new receipt ID prevents a late response from overwriting the replacement.
-        db.execute(delete(table).where(table.c.id == row.id))
-        db.execute(table.insert().values(**values))
-    else:
+    if row.id != receipt_id and not expired:
         if row.fingerprint != values["fingerprint"]:
             raise APIError(422, "idempotency_key_reused", "Key already used for another request")
         if row.status_code is None:
@@ -110,6 +125,8 @@ def retryable(endpoint):
 
     Commit the domain write and its receipt together. The route stores the
     rendered response in a separate transaction after the endpoint returns.
+    Dependencies must commit their own writes before the endpoint runs because
+    retrying a deadlocked claim rolls back pending writes in the shared session.
     """
     @wraps(endpoint)
     async def guarded(*args, **kwargs):
