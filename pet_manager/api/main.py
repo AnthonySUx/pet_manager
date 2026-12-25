@@ -1,0 +1,80 @@
+import asyncio
+import logging
+import os
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import SQLAlchemyError
+from starlette.exceptions import HTTPException
+from starlette.concurrency import run_in_threadpool
+
+from pet_manager import __version__
+from pet_manager.api.db import database_engine, load_local_env, require_database_url
+from pet_manager.api.errors import (
+    APIError,
+    api_error_handler,
+    http_error_handler,
+    request_validation_error_handler,
+    unexpected_error_handler,
+)
+from pet_manager.api.idempotency import prune_receipts
+from pet_manager.api.schema_version import check_schema_current
+
+logger = logging.getLogger(__name__)
+
+
+async def _prune_periodically(engine: Engine, stop: asyncio.Event) -> None:
+    while not stop.is_set():
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=3600)
+        except TimeoutError:
+            try:
+                await run_in_threadpool(prune_receipts, engine)
+            except SQLAlchemyError:
+                logger.exception("Could not prune expired idempotency receipts")
+
+
+def create_app(*, engine: Engine | None = None, docs_enabled: bool | None = None) -> FastAPI:
+    if engine is None:
+        load_local_env()
+    if docs_enabled is None:
+        docs_enabled = os.getenv("API_DOCS_ENABLED", "").strip().lower() == "true"
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        active_engine = engine if engine is not None else database_engine(require_database_url())
+        try:
+            await run_in_threadpool(check_schema_current, active_engine)
+            await run_in_threadpool(prune_receipts, active_engine)
+            app.state.engine = active_engine
+            stop = asyncio.Event()
+            cleanup = asyncio.create_task(_prune_periodically(active_engine, stop))
+            try:
+                yield
+            finally:
+                stop.set()
+                await cleanup
+        finally:
+            if engine is None:
+                await run_in_threadpool(active_engine.dispose)
+
+    app = FastAPI(
+        title="Pet Manager API",
+        version=__version__,
+        lifespan=lifespan,
+        docs_url="/docs" if docs_enabled else None,
+        redoc_url="/redoc" if docs_enabled else None,
+        openapi_url="/openapi.json" if docs_enabled else None,
+    )
+    app.add_exception_handler(APIError, api_error_handler)
+    app.add_exception_handler(HTTPException, http_error_handler)
+    app.add_exception_handler(RequestValidationError, request_validation_error_handler)
+    app.add_exception_handler(Exception, unexpected_error_handler)
+
+    @app.get("/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok", "version": __version__}
+
+    return app
