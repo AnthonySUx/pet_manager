@@ -992,7 +992,7 @@ paths:
       operationId: createInvites
       summary: Invite people / 邀请成员
       description: |
-        Send to ticked members, or create a code that works once. Inviting someone who already has a pending invitation returns that one. Sending the same request again after a lost response is safe for members; a code request creates another code. This endpoint takes no `Idempotency-Key`, so codes are never stored in readable form.
+        Send to ticked members, or create a code that works once. Inviting someone who already has a pending invitation returns that one. Sending the same request again after a lost response is safe for members. A code request creates another code. This endpoint takes no `Idempotency-Key`, so codes are never stored in readable form.
 
         发给勾选的成员，或生成只能用一次的邀请码。对方已有待处理的邀请时，返回原来那条。没收到回应时可以重发：发给成员的不会重复，生成邀请码的会多出一个新码。这个接口不收 `Idempotency-Key`，这样邀请码不会以明文存下来。
       parameters:
