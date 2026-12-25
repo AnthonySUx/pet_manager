@@ -16,6 +16,8 @@ cp .env.example .env
 
 Replace both password placeholders in `.env`. Use the same application password in `MYSQL_PASSWORD` and `DATABASE_URL`. Percent-encode reserved characters in the URL. Compose binds MySQL 8.4 to `127.0.0.1:3308`. Its named volume keeps data and credentials between runs.
 
+Set `STOCK_MANAGER_URL` to the Stock Manager base URL. Use `http://127.0.0.1:8000` when both APIs run on the host. In Docker, use a URL reachable from the API container. The URL must use HTTP or HTTPS and exclude credentials, query parameters and fragments. Pet Manager requires the setting to start. The public `/health` endpoint does not contact Stock Manager.
+
 ```sh
 docker compose up --wait mysql
 python -m alembic upgrade head
