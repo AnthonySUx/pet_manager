@@ -1,0 +1,27 @@
+name: pet_manager
+
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: pet_manager_mysql
+    environment:
+      MYSQL_DATABASE: pet_manager
+      MYSQL_USER: pet_manager
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:3308:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "--protocol=tcp"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    volumes:
+      - pet_manager_mysql_data:/var/lib/mysql
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+
+volumes:
+  pet_manager_mysql_data:
+    name: pet_manager_mysql_data

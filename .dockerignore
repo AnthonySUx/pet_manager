@@ -1,0 +1,8 @@
+**
+!Dockerfile
+!alembic.ini
+!pet_manager/
+!pet_manager/**/*.py
+!pet_manager/requirements.lock
+!migrations/
+!migrations/**/*.py

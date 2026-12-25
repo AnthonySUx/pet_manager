@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install locked dependencies
+        run: |
+          python -m pip install -r tests/requirements.lock -c pet_manager/requirements.lock
+          python -m pip check
+      - name: Lint
+        run: python -m ruff check .
+      - name: Test SQLite with coverage
+        run: python -m pytest -q --cov --cov-report=term-missing
+      - name: Build Docker image
+        run: docker build --tag pet-manager-api:ci .
+      - name: Verify container health against a temporary database
+        run: |
+          trap 'docker logs pet-manager-api-ci; docker rm -f pet-manager-api-ci' EXIT
+          docker run --detach --name pet-manager-api-ci --publish 127.0.0.1:8001:8001 \
+            --env DATABASE_URL=sqlite:////tmp/pet-manager-ci.db pet-manager-api:ci \
+            sh -ec 'alembic upgrade head && exec uvicorn pet_manager.api.main:create_app --factory --host 0.0.0.0 --port 8001'
+          status=$(curl --silent --show-error --fail --retry 10 --retry-all-errors \
+            --retry-max-time 30 --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8001/health)
+          test "$status" = 200
+
+  mysql:
+    name: MySQL 8.4
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+          MYSQL_DATABASE: pet_manager_test
+          MYSQL_USER: pet_manager_ci
+          MYSQL_PASSWORD: disposable-ci-password
+        ports:
+          - 3306/tcp
+        options: >-
+          --tmpfs /var/lib/mysql
+          --health-cmd="mysqladmin ping --protocol=tcp"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install locked dependencies
+        run: |
+          python -m pip install -r tests/requirements.lock -c pet_manager/requirements.lock
+          python -m pip check
+      - name: Apply migrations and test MySQL
+        env:
+          TEST_DATABASE_URL: mysql+pymysql://pet_manager_ci:disposable-ci-password@127.0.0.1:${{ job.services.mysql.ports['3306'] }}/pet_manager_test
+        run: |
+          DATABASE_URL="$TEST_DATABASE_URL" python -m alembic upgrade head
+          python -m pytest -q
