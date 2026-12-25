@@ -18,6 +18,8 @@ Replace both password placeholders in `.env`. Use the same application password 
 
 Set `STOCK_MANAGER_URL` to the Stock Manager base URL. Use `http://127.0.0.1:8000` when both APIs run on the host. In Docker, use a URL reachable from the API container. The URL must use HTTP or HTTPS and exclude credentials, query parameters and fragments. Pet Manager requires the setting to start. The public `/health` endpoint does not contact Stock Manager.
 
+Set `STOCK_MANAGER_CONFIRMATION_KEY` to the same value as `PET_MANAGER_CONFIRMATION_KEY` in Stock Manager. Use a separate secret of at least 32 bytes. Replace the placeholder before starting. The key verifies member-removal confirmations and belongs only on the two backends.
+
 ```sh
 docker compose up --wait mysql
 python -m alembic upgrade head
