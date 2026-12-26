@@ -5,14 +5,14 @@ import secrets
 from datetime import timedelta, timezone
 from sqlite3 import SQLITE_CONSTRAINT_UNIQUE
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import and_, delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
 from pet_manager.api import space_services as spaces
 from pet_manager.api.errors import APIError
 from pet_manager.api.models import Invitation, Member, Space, utcnow
-from pet_manager.api.space_scope import across_spaces, use_space
+from pet_manager.api.space_scope import across_spaces
 from pet_manager.api.spaces import _space_response
 
 _ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
@@ -65,15 +65,28 @@ def import_one(db, account, stock, sender, timezone_name):
     except IntegrityError as exc:
         if not _duplicate(db, exc, mysql="uq_spaces_source_space_id", sqlite="spaces.source_space_id"):
             raise
-        # A locking read observes the winner even if this transaction opened an earlier snapshot.
-        space = db.scalars(select(Space).where(Space.source_space_id == stock.id).with_for_update()).one()
-        with use_space(db, space.id):
-            members = spaces.lock_active_members(db)
-            for member in members:
-                if member.account_id == account.id:
-                    return "joined", _space_response(space, account, member.id, len(members)), None
-            return "already_opened", None, remover_name(space, members)
+        # Read Committed sees the winner without upgrading the duplicate-key shared lock.
+        space, members, _ = imported_space(db, stock.id, account.id)
+        for member in members:
+            if member.account_id == account.id:
+                return "joined", _space_response(space, account, member.id, len(members)), None
+        return "already_opened", None, remover_name(space, members)
     return "opened", _space_response(space, account, member_id, 1), None
+
+
+def imported_space(db, source_id, account_id):
+    # Keep permissions and member counts in the same statement's snapshot.
+    statement = (
+        select(Space, Member, Invitation.id)
+        .outerjoin(Member, and_(Member.space_id == Space.id, Member.archived_at.is_(None)))
+        .outerjoin(Invitation, and_(Invitation.space_id == Space.id, Invitation.account_id == account_id))
+        .where(Space.source_space_id == source_id)
+    )
+    with across_spaces(db):
+        rows = db.execute(statement).all()
+        if not rows:
+            return None
+        return rows[0][0], [member for _, member, _ in rows if member is not None], rows[0][2]
 
 
 def remover_name(space, members) -> str | None:
@@ -81,7 +94,7 @@ def remover_name(space, members) -> str | None:
 
 
 def pending(now):
-    return select(Invitation).where(Invitation.expires_at.is_(None) | (Invitation.expires_at > now))
+    return Invitation.expires_at.is_(None) | (Invitation.expires_at > now)
 
 
 def invite_view(invitation, inviter, *, code=None) -> dict:
@@ -130,7 +143,7 @@ def issue_member_invites(db, actor, account_ids, stock_members, members):
 
     existing = {
         invite.account_id: invite
-        for invite in db.scalars(select(Invitation).where(Invitation.account_id.in_(account_ids)).with_for_update())
+        for invite in db.scalars(select(Invitation).where(Invitation.account_id.in_(account_ids)))
     }
     member_by_id = {member.id: member for member in members}
     created = []
@@ -172,7 +185,6 @@ def join(db, account, space, members, invitation, *, by_code):
         raise APIError(409, "already_member", "Account already belongs to this space")
     name = account.display_name if by_code else invitation.name
     color = spaces.DEFAULT_COLOR if by_code else invitation.color
-    # The member rows were locked before the invitation was rechecked.
     member = spaces.add_member(db, account.id, name, color, members=members)
     if by_code:
         db.delete(invitation)

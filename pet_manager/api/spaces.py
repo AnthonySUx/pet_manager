@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Header, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints, model_validator
 from sqlalchemy import case, func, select
+from sqlalchemy.orm import aliased
 from sqlalchemy.orm import Session
 
 from pet_manager.api import space_services as service
@@ -88,7 +89,7 @@ def _space_id(raw: str | None) -> int:
 def _precheck_member(db: Session, account_id: int, space_id: int) -> None:
     with use_space(db, space_id):
         service.require_member(db, account_id)
-    # Authorization precedes replay, but the locked write must not inherit the read snapshot.
+    # Authorize replays here and recheck new writes under the space lock.
     db.rollback()
 
 
@@ -146,7 +147,7 @@ def create_space(body: NewSpace, account: Account, db: DB):
 def rename_space(space_id: str, body: RenameSpace, account: Account, db: DB):
     space = service.lock_space(db, _space_id(space_id))
     with use_space(db, space.id):
-        members = service.lock_active_members(db)
+        members = service.read_members(db, active_only=True)
         actor = service.actor_for(members, account.id)
         previous = space.name
         space.name = body.name
@@ -161,7 +162,7 @@ def rename_space(space_id: str, body: RenameSpace, account: Account, db: DB):
 def leave_space(space_id: str, body: LeaveSpace, account: Account, db: DB):
     space = service.lock_space(db, _space_id(space_id))
     with use_space(db, space.id):
-        members = service.lock_active_members(db)
+        members = service.read_members(db, active_only=True)
         actor = service.actor_for(members, account.id)
         service.leave(db, space, actor, members, body.delete_household)
         db.commit()
@@ -176,7 +177,7 @@ def remove_member(
 ):
     space = service.lock_space(db, _space_id(space_id))
     with use_space(db, space.id):
-        members = service.lock_active_members(db)
+        members = service.read_members(db, active_only=True)
         actor = service.actor_for(members, account.id)
         target = service.removal_target(space, actor, members, service.parse_id(member_id))
         verify_confirmation(
@@ -192,9 +193,17 @@ def remove_member(
 @router.get("/members", response_model=list[MemberResponse])
 def list_members(account: Account, db: DB, space_header: SpaceHeader = None, include_archived: bool = False):
     with use_space(db, _space_id(space_header)):
-        service.require_member(db, account.id)
+        actor = aliased(Member)
         statement = select(Member) if include_archived else service.active_members()
-        return [_member_response(member) for member in db.scalars(statement.order_by(Member.position, Member.id))]
+        statement = (
+            statement.join(actor, actor.space_id == Member.space_id)
+            .where(actor.account_id == account.id, actor.archived_at.is_(None))
+            .order_by(Member.position, Member.id)
+        )
+        members = db.scalars(statement).all()
+        if not members:
+            raise service.space_not_found()
+        return [_member_response(member) for member in members]
 
 
 @router.patch("/members/{member_id}", response_model=MemberResponse, dependencies=[Depends(_authorize_header_space)])
@@ -202,7 +211,7 @@ def list_members(account: Account, db: DB, space_header: SpaceHeader = None, inc
 def patch_member(member_id: str, body: MemberPatch, account: Account, db: DB, space_header: SpaceHeader = None):
     space = service.lock_space(db, _space_id(space_header))
     with use_space(db, space.id):
-        members = service.lock_active_members(db)
+        members = service.read_members(db, active_only=True)
         actor = service.actor_for(members, account.id)
         target_id = service.parse_id(member_id)
         target = next((member for member in members if member.id == target_id), None)

@@ -73,12 +73,10 @@ def lock_space(db: Session, space_id: int) -> Space:
     return space
 
 
-def lock_members(db: Session) -> list[Member]:
-    return list(db.scalars(select(Member).order_by(Member.id).with_for_update()))
-
-
-def lock_active_members(db: Session) -> list[Member]:
-    return list(db.scalars(active_members().order_by(Member.id).with_for_update()))
+def read_members(db: Session, *, active_only: bool = False) -> list[Member]:
+    # The space lock serializes writes even when there are no member rows to lock.
+    statement = active_members() if active_only else select(Member)
+    return list(db.scalars(statement.order_by(Member.id)))
 
 
 def actor_for(members: list[Member], account_id: int) -> Member:
@@ -105,7 +103,7 @@ def add_member(
 ) -> Member:
     """Add to a space whose caller already owns the write lock."""
     if members is None:
-        members = lock_members(db)
+        members = read_members(db)
     member = Member(
         account_id=account_id, name=_available_name(preferred_name, members), color=color,
         position=max((row.position for row in members), default=-1) + 1,
@@ -135,7 +133,7 @@ def create_space(
     db.add(space)
     db.flush()
     with use_space(db, space.id):
-        member = add_member(db, account_id, account_name, color)
+        member = add_member(db, account_id, account_name, color, members=[])
         db.add(HouseholdSettings(timezone=timezone))
         if kind == "shared":
             record(db, member, "space.create" if source_space_id is None else "space.import")
@@ -181,11 +179,12 @@ def require_shared(space: Space) -> None:
 
 
 def archive(db: Session, member: Member) -> None:
+    member.archived_at = utcnow()
+    member.account_id = None
+    db.flush()
     db.execute(delete(Invitation).where(
         Invitation.invited_by_member_id == member.id, Invitation.code_hash.is_not(None),
     ))
-    member.archived_at = utcnow()
-    member.account_id = None
 
 
 def leave(db: Session, space: Space, actor: Member, members: list[Member], delete_household: bool) -> None:

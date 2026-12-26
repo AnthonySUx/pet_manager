@@ -40,7 +40,9 @@ def _configure_connection(dbapi_connection, _record, statement: str) -> None:
 def database_engine(url: str | URL) -> Engine:
     url = make_url(url)
     options = {}
-    if url.get_backend_name() == "sqlite" and url.database in (None, "", ":memory:"):
+    if url.get_backend_name() == "mysql":
+        options["isolation_level"] = "READ COMMITTED"
+    elif url.get_backend_name() == "sqlite" and url.database in (None, "", ":memory:"):
         # An in-memory database belongs to its connection, including across API threads.
         options = {"poolclass": StaticPool, "connect_args": {"check_same_thread": False}}
     engine = create_engine(url, pool_pre_ping=True, hide_parameters=True, **options)

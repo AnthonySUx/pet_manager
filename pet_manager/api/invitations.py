@@ -6,7 +6,8 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
-from sqlalchemy import false, select, update
+from sqlalchemy import and_, false, literal, select, update
+from sqlalchemy.orm import aliased
 from starlette.concurrency import run_in_threadpool
 
 from pet_manager.api import invite_services as service
@@ -130,19 +131,16 @@ def _import_candidates(db, account, stock_spaces):
         candidate = ImportCandidate(
             source_space_id=stock.id, name=stock.name, member_count=stock.member_count, status="available",
         )
-        space = db.scalar(select(Space).where(Space.source_space_id == stock.id))
-        if space is not None:
-            with use_space(db, space.id):
-                members = list(db.scalars(spaces.active_members()))
-                if any(member.account_id == account.id for member in members):
-                    candidate.status = "joined"
-                    candidate.space_id = space.id
-                else:
-                    candidate.invitation_id = db.scalar(
-                        select(Invitation.id).where(Invitation.account_id == account.id),
-                    )
-                    candidate.opened_by = service.remover_name(space, members)
-                    candidate.status = "invited" if candidate.invitation_id is not None else "opened"
+        imported = service.imported_space(db, stock.id, account.id)
+        if imported is not None:
+            space, members, invite_id = imported
+            if any(member.account_id == account.id for member in members):
+                candidate.status = "joined"
+                candidate.space_id = space.id
+            else:
+                candidate.invitation_id = invite_id
+                candidate.opened_by = service.remover_name(space, members)
+                candidate.status = "invited" if invite_id is not None else "opened"
         result.append(candidate)
     return result
 
@@ -202,12 +200,17 @@ async def _read_source(request, db, account, space_id, *, posting):
 
 def _invite_candidates(db, account_id, space_id, stock_members):
     with use_space(db, space_id):
-        active = {member.account_id for member in db.scalars(spaces.active_members())}
+        membership = select(Member.account_id, literal(None)).where(
+            Member.space_id == space_id, Member.archived_at.is_(None),
+        )
+        invitations = select(Invitation.account_id, Invitation.id).where(
+            Invitation.space_id == space_id, Invitation.account_id.is_not(None),
+        )
+        rows = db.execute(membership.union_all(invitations)).all()
+        active = {who for who, invite_id in rows if invite_id is None}
         if account_id not in active:
             raise spaces.space_not_found()
-        pending = dict(db.execute(
-            select(Invitation.account_id, Invitation.id).where(Invitation.account_id.is_not(None)),
-        ).all())
+        pending = {who: invite_id for who, invite_id in rows if invite_id is not None}
         return [
             InviteCandidate(account_id=who, name=member.name, color=member.color, invite_id=pending.get(who))
             for who, member in stock_members.items() if who not in active
@@ -224,12 +227,18 @@ async def invite_candidates(space_id: str, request: Request, account: Account, d
 @router.get("/spaces/{space_id}/invites", response_model=list[Invite])
 def list_invites(space_id: str, account: Account, db: DB):
     with use_space(db, _space_id(space_id)):
-        spaces.require_member(db, account.id)
+        inviter = aliased(Member)
         statement = (
-            service.pending(utcnow()).add_columns(Member).outerjoin(Member, Member.id == Invitation.invited_by_member_id)
+            select(Invitation, inviter).select_from(Member)
+            .outerjoin(Invitation, and_(Invitation.space_id == Member.space_id, service.pending(utcnow())))
+            .outerjoin(inviter, inviter.id == Invitation.invited_by_member_id)
+            .where(Member.account_id == account.id, Member.archived_at.is_(None))
             .order_by(Invitation.created_at.desc(), Invitation.id.desc())
         )
-        return [service.invite_view(invite, inviter) for invite, inviter in db.execute(statement)]
+        rows = db.execute(statement).all()
+        if not rows:
+            raise spaces.space_not_found()
+        return [service.invite_view(invite, inviter) for invite, inviter in rows if invite is not None]
 
 
 @dataclass(frozen=True)
@@ -257,7 +266,7 @@ def create_invites(prepared: Annotated[PreparedInvite, Depends(_prepare_invite)]
                    db: DB, response: Response):
     space = spaces.lock_space(db, prepared.space_id)
     with use_space(db, space.id):
-        members = spaces.lock_members(db)
+        members = spaces.read_members(db)
         actor = spaces.actor_for(members, account.id)
         spaces.require_shared(space)
         if isinstance(prepared.body, CodeRequest):
@@ -275,9 +284,9 @@ def create_invites(prepared: Annotated[PreparedInvite, Depends(_prepare_invite)]
 def cancel_invitation(space_id: str, invite_id: str, account: Account, db: DB):
     space = spaces.lock_space(db, _space_id(space_id))
     with use_space(db, space.id):
-        members = spaces.lock_active_members(db)
+        members = spaces.read_members(db, active_only=True)
         actor = spaces.actor_for(members, account.id)
-        invite = db.scalar(service.pending(utcnow()).where(Invitation.id == spaces.parse_id(invite_id)).with_for_update())
+        invite = db.scalar(select(Invitation).where(service.pending(utcnow()), Invitation.id == spaces.parse_id(invite_id)))
         if invite is None:
             raise service.invitation_not_found()
         db.delete(invite)
@@ -308,8 +317,8 @@ def join_space(body: JoinRequest, account: Account, db: DB, code_key: Annotated[
     target = service.locate_invitation(db, code_hash=digest)
     space = _lock_invited_space(db, target, service.invite_invalid)
     with use_space(db, space.id):
-        members = spaces.lock_members(db)
-        invite = db.scalar(service.pending(utcnow()).where(Invitation.code_hash == digest).with_for_update())
+        members = spaces.read_members(db)
+        invite = db.scalar(select(Invitation).where(service.pending(utcnow()), Invitation.code_hash == digest))
         if invite is None:
             raise service.invite_invalid()
         response = service.join(db, account, space, members, invite, by_code=True)
@@ -329,10 +338,10 @@ def _answer_invitation(invitation_id: str, account: Account, db: DB, *, accept: 
     target = service.locate_invitation(db, account_id=account.id, invitation_id=invite_id)
     space = _lock_invited_space(db, target, service.invitation_not_found)
     with use_space(db, space.id):
-        members = spaces.lock_members(db)
+        members = spaces.read_members(db)
         invite = db.scalar(select(Invitation).where(
             Invitation.id == invite_id, Invitation.account_id == account.id,
-        ).with_for_update())
+        ))
         if invite is None:
             raise service.invitation_not_found()
         if accept:
