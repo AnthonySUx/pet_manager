@@ -1,5 +1,6 @@
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from threading import Barrier, Lock
 from uuid import uuid4
 
@@ -7,10 +8,10 @@ import httpx
 import pytest
 from alembic import command
 from fastapi.testclient import TestClient
-from sqlalchemy import event, insert
+from sqlalchemy import event, insert, select
 
 from pet_manager.api import main
-from pet_manager.api.models import HouseholdSettings, Invitation, Member, Space
+from pet_manager.api.models import ActivityLog, HouseholdSettings, Invitation, Member, Space, utcnow
 
 _WORKERS = 8
 _ROUNDS = 10
@@ -202,3 +203,144 @@ def test_mysql_concurrent_writes_without_deadlocks(case, mysql_api, mysql_databa
     assert not deadlocks, deadlocks
     assert statuses == {expected_status: _ROUNDS * _WORKERS}
     assert not failures, failures
+
+
+_SHARED_SPACE = 1000
+
+
+def _seed_household_accounts(database):
+    with database.begin() as connection:
+        for account in _ACCOUNTS:
+            _seed_space(connection, account, account, kind="personal")
+        _seed_space(connection, _SHARED_SPACE, _ACCOUNTS[0])
+        connection.execute(insert(Member), [
+            {
+                "space_id": _SHARED_SPACE, "account_id": account, "name": f"Account {account}",
+                "color": "#123456", "position": position,
+            }
+            for position, account in enumerate(_ACCOUNTS[1:], 1)
+        ])
+
+
+def _race_space_lock(database, operations):
+    barrier = Barrier(_WORKERS, timeout=10)
+    mutex = Lock()
+    connections = set()
+    deadlocks = []
+
+    def align(connection, _cursor, statement, _params, _context, _many):
+        if not statement.startswith("SELECT spaces.id,") or "FOR UPDATE" not in statement:
+            return
+        with mutex:
+            if len(connections) == _WORKERS:
+                return
+            connections.add(id(connection.connection.driver_connection))
+        barrier.wait()
+
+    def count_error(context):
+        if context.original_exception.args[:1] == (1213,):
+            with mutex:
+                deadlocks.append((context.statement or "").split(" ", 1)[0])
+
+    event.listen(database, "before_cursor_execute", align)
+    event.listen(database, "handle_error", count_error)
+    try:
+        with ThreadPoolExecutor(max_workers=_WORKERS) as pool:
+            results = list(pool.map(lambda operation: operation(), operations))
+    finally:
+        event.remove(database, "before_cursor_execute", align)
+        event.remove(database, "handle_error", count_error)
+    assert len(connections) == _WORKERS
+    assert not deadlocks, deadlocks
+    return results
+
+
+def _household_write(api, account, method, path, body=None):
+    return api.request(method, path, json=body, headers={
+        "Authorization": f"Bearer {account:043d}",
+        "Idempotency-Key": str(uuid4()),
+        "X-Space-Id": str(_SHARED_SPACE),
+    })
+
+
+def _activity_rows(database, action):
+    with database.connect() as connection:
+        return connection.execute(select(ActivityLog.__table__).where(
+            ActivityLog.space_id == _SHARED_SPACE, ActivityLog.action == action,
+        )).all()
+
+
+def test_mysql_simultaneous_household_settings_patches(mysql_api, mysql_database):
+    _seed_household_accounts(mysql_database)
+    edits = {
+        "freezer_limit_days": 5,
+        "thawed_limit_hours": 25,
+        "leftover_reminder_minutes": 20,
+        "unrecorded_meal_reminder_minutes": 45,
+        "medicine_low_stock_days": 6,
+        "due_date_reminder_days": [6, 2],
+        "follow_up_reminder_days": 2,
+        "vomit_link_hours": 5,
+    }
+
+    def patch(account, field, value):
+        return _household_write(mysql_api, account, "PATCH", "/api/household-settings", {
+            "design_parameters": {field: value},
+        })
+
+    responses = _race_space_lock(mysql_database, [
+        lambda account=account, field=field, value=value: patch(account, field, value)
+        for account, (field, value) in zip(_ACCOUNTS, edits.items(), strict=True)
+    ])
+    assert [response.status_code for response in responses] == [200] * _WORKERS
+    with mysql_database.connect() as connection:
+        assert connection.scalar(select(HouseholdSettings.design_parameters).where(
+            HouseholdSettings.space_id == _SHARED_SPACE,
+        )) == edits
+    assert len(_activity_rows(mysql_database, "settings.update")) == _WORKERS
+
+
+@pytest.mark.parametrize("scenario", ["same_record", "different_records", "purge_and_restore"])
+def test_mysql_concurrent_trash_writes(mysql_api, mysql_database, scenario):
+    from pet_manager.api.trash import purge_trash
+    from test_trash import TRASH_TEST_KIND, TrashTestRecord, registered_trash_table
+
+    _seed_household_accounts(mysql_database)
+    table = TrashTestRecord.__table__
+    now = utcnow()
+    record_ids = [1] if scenario == "same_record" else list(_ACCOUNTS)
+    with registered_trash_table(mysql_database):
+        with mysql_database.begin() as connection:
+            connection.execute(insert(table), [
+                {
+                    "id": record_id, "space_id": _SHARED_SPACE, "title": f"Record {record_id}",
+                    "deleted_at": now - timedelta(days=31 if scenario == "purge_and_restore" and record_id == 8 else 1),
+                    "deleted_by_member_id": _SHARED_SPACE,
+                }
+                for record_id in record_ids
+            ])
+
+        def restore(account):
+            record_id = 1 if scenario == "same_record" else account
+            return _household_write(mysql_api, account, "POST", f"/api/trash/{TRASH_TEST_KIND}/{record_id}/restore")
+
+        accounts = _ACCOUNTS[:-1] if scenario == "purge_and_restore" else _ACCOUNTS
+        operations = [lambda account=account: restore(account) for account in accounts]
+        if scenario == "purge_and_restore":
+            operations.append(lambda: purge_trash(mysql_database))
+        results = _race_space_lock(mysql_database, operations)
+        responses = results[:len(accounts)]
+        if scenario == "same_record":
+            assert sorted(response.status_code for response in responses) == [204] + [404] * (_WORKERS - 1)
+            assert all(
+                response.json()["code"] == "trash_not_found" for response in responses if response.status_code == 404
+            )
+        else:
+            assert [response.status_code for response in responses] == [204] * len(accounts)
+
+        retained = record_ids[:-1] if scenario == "purge_and_restore" else record_ids
+        with mysql_database.connect() as connection:
+            assert connection.execute(select(table.c.id, table.c.deleted_at).order_by(table.c.id)).all() == [
+                (record_id, None) for record_id in retained
+            ]
+        assert len(_activity_rows(mysql_database, "trash.restore")) == len(retained)

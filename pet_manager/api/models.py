@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 
 from sqlalchemy import JSON, CheckConstraint, Computed, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
+from sqlalchemy import text
 from sqlalchemy.dialects.mysql import DATETIME
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -81,11 +82,20 @@ class Member(SpaceScoped, Base):
     )
 
 
+DEFAULT_DAY_START_HOUR = 4
+DEFAULT_TOPPERS_COUNT_AS_TREATS = True
+DEFAULT_USE_BOWL_TARE = False
+
+
 class HouseholdSettings(SpaceScoped, Base):
     __tablename__ = "household_settings"
 
     space_id: Mapped[int] = mapped_column(ForeignKey("spaces.id", ondelete="CASCADE"), primary_key=True)
     timezone: Mapped[str | None] = mapped_column(String(100))
+    day_start_hour: Mapped[int] = mapped_column(server_default=text(str(DEFAULT_DAY_START_HOUR)))
+    toppers_count_as_treats: Mapped[bool] = mapped_column(server_default=text(str(int(DEFAULT_TOPPERS_COUNT_AS_TREATS))))
+    use_bowl_tare: Mapped[bool] = mapped_column(server_default=text(str(int(DEFAULT_USE_BOWL_TARE))))
+    design_parameters: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
 
 
 class ActivityLog(SpaceScoped, Base):

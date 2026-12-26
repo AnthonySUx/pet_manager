@@ -214,6 +214,11 @@ def test_every_business_route_has_an_explicit_space_policy(app):
         ("PATCH", "/api/spaces/{space_id}"): "member of path space",
         ("POST", "/api/spaces/{space_id}/leave"): "member of path space after claim",
         ("DELETE", "/api/spaces/{space_id}/members/{member_id}"): "remover in path space after claim",
+        ("GET", "/api/household-settings"): "header space member",
+        ("PATCH", "/api/household-settings"): "header space member before replay and under lock",
+        ("GET", "/api/activity"): "header space member in the page query",
+        ("GET", "/api/trash"): "header space member in the trash query",
+        ("POST", "/api/trash/{kind}/{record_id}/restore"): "header space member before replay and under lock",
         ("GET", "/api/members"): "header space member",
         ("PATCH", "/api/members/{member_id}"): "own membership in header space",
     }
