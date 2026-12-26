@@ -3,6 +3,7 @@
 import logging
 import os
 import re
+from asyncio import Semaphore
 from collections import OrderedDict
 from dataclasses import dataclass
 from hashlib import sha256
@@ -60,6 +61,10 @@ def _invalid_session() -> APIError:
     return APIError(401, "session_invalid", "Missing, invalid or expired session")
 
 
+def account_service_unavailable() -> APIError:
+    return APIError(503, "account_service_unavailable", "The account service cannot be reached")
+
+
 def _read_response(response: httpx.Response) -> object:
     try:
         return response.json()
@@ -73,6 +78,7 @@ class AccountService:
         self._endpoint = endpoint
         self._cache: OrderedDict[bytes, tuple[float, AccountIdentity]] = OrderedDict()
         self._lock = Lock()
+        self._household_requests = Semaphore(5)
 
     def _get_cached(self, key: bytes) -> AccountIdentity | None:
         with self._lock:
@@ -95,6 +101,34 @@ class AccountService:
                 if len(self._cache) == _CACHE_LIMIT:
                     self._cache.popitem(last=False)
             self._cache[key] = (received_at + _CACHE_TTL, account)
+
+    async def household_data(self, token: str, space_id: int | None = None) -> object:
+        path = self._endpoint.path.removesuffix("account") + "spaces"
+        if space_id is not None:
+            path += f"/{space_id}/members"
+        try:
+            async with self._household_requests:
+                response = await self._client.get(
+                    self._endpoint.copy_with(path=path), headers={"Authorization": f"Bearer {token}"},
+                )
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
+            logger.warning("Stock household request failed: %s", type(exc).__name__)
+        else:
+            if response.status_code == 200:
+                body = _read_response(response)
+                if not isinstance(body, list):
+                    raise account_service_unavailable()
+                return body
+            if response.status_code == 404 and space_id is not None:
+                return None
+            if response.status_code == 401:
+                body = _read_response(response)
+                if isinstance(body, dict) and body.get("code") == "session_invalid":
+                    with self._lock:
+                        self._cache.pop(sha256(token.encode("ascii")).digest(), None)
+                    raise _invalid_session()
+            logger.warning("Stock household service returned an unusable response: %d", response.status_code)
+        raise account_service_unavailable()
 
     async def identify(self, token: str) -> AccountIdentity:
         key = sha256(token.encode("ascii")).digest()
@@ -129,7 +163,7 @@ class AccountService:
                             return account
             logger.warning("Account service returned an unusable response: %d", response.status_code)
 
-        raise APIError(503, "account_service_unavailable", "The account service cannot be reached")
+        raise account_service_unavailable()
 
 
 async def require_account(

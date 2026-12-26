@@ -36,6 +36,8 @@ class Space(Base):
     __table_args__ = (
         CheckConstraint("kind IN ('personal', 'shared')", name="ck_spaces_kind"),
         UniqueConstraint("personal_owner_id", name="uq_spaces_personal_owner_id"),
+        Index("uq_spaces_source_space_id", "source_space_id", unique=True),
+        CheckConstraint("source_space_id IS NULL OR kind = 'shared'", name="ck_spaces_source_shared"),
         {"sqlite_autoincrement": True},
     )
 
@@ -44,6 +46,7 @@ class Space(Base):
     name: Mapped[str] = mapped_column(String(100))
     created_by_account_id: Mapped[int] = mapped_column(Integer)
     remover_account_id: Mapped[int | None] = mapped_column(Integer)
+    source_space_id: Mapped[int | None] = mapped_column(Integer)
     personal_owner_id: Mapped[int | None] = mapped_column(
         Integer, Computed("CASE WHEN kind = 'personal' THEN created_by_account_id ELSE NULL END"),
     )
@@ -100,3 +103,31 @@ class ActivityLog(SpaceScoped, Base):
     occurred_at: Mapped[datetime] = mapped_column(
         DateTime().with_variant(DATETIME(fsp=6), "mysql"), default=utcnow,
     )
+
+
+class Invitation(SpaceScoped, Base):
+    __tablename__ = "invitations"
+    __table_args__ = (
+        UniqueConstraint("space_id", "account_id", name="uq_invitations_space_account"),
+        UniqueConstraint("code_hash", name="uq_invitations_code_hash"),
+        Index("ix_invitations_account_id", "account_id"),
+        CheckConstraint(
+            "(account_id IS NOT NULL AND name IS NOT NULL AND color IS NOT NULL "
+            "AND code_hash IS NULL AND expires_at IS NULL) OR "
+            "(account_id IS NULL AND name IS NULL AND color IS NULL "
+            "AND code_hash IS NOT NULL AND expires_at IS NOT NULL)",
+            name="ck_invitations_kind",
+        ),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    invited_by_member_id: Mapped[int] = mapped_column(Integer)
+    account_id: Mapped[int | None] = mapped_column(Integer)
+    name: Mapped[str | None] = mapped_column(String(30))
+    color: Mapped[str | None] = mapped_column(String(7))
+    code_hash: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime().with_variant(DATETIME(fsp=6), "mysql"), default=utcnow,
+    )
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime().with_variant(DATETIME(fsp=6), "mysql"))

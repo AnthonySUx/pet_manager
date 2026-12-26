@@ -297,6 +297,7 @@ def test_simultaneous_requests_execute_once(write_client, key, migrated_database
 @pytest.mark.parametrize(("dialect", "error_code", "attempts"), [
     ("mysql", 1213, 4),
     ("mysql", 1205, 1),
+    ("mysql", 1305, 1),
     ("sqlite", 1213, 1),
 ])
 def test_claim_retry_limit_and_error_filter(app, key, dialect, error_code, attempts):
@@ -315,12 +316,18 @@ def test_claim_retry_limit_and_error_filter(app, key, dialect, error_code, attem
         return business()
 
     app.include_router(router)
-    with TestClient(app) as client, pytest.raises(OperationalError) as caught:
-        write(client, key, path="/claim")
+    with TestClient(app) as client:
+        if attempts == 4:
+            response = write(client, key, path="/claim")
+            assert response.status_code == 500
+            assert response.json() == {"code": "internal_error", "params": {}, "detail": "Internal server error"}
+        else:
+            with pytest.raises(OperationalError) as caught:
+                write(client, key, path="/claim")
+            assert caught.value is error
 
-    assert caught.value is error
     assert db.execute.call_count == attempts
-    assert db.rollback.call_count == attempts - 1
+    assert db.rollback.call_count == (4 if attempts == 4 else 0)
     business.assert_not_called()
 
 

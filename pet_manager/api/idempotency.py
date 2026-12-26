@@ -26,7 +26,7 @@ from pet_manager.api.models import WriteReceipt, utcnow
 logger = logging.getLogger(__name__)
 _RETENTION = timedelta(days=7)
 _MYSQL_DEADLOCK = 1213
-_MAX_CLAIM_ATTEMPTS = 4
+_MAX_WRITE_ATTEMPTS = 4
 _request: ContextVar[Request | None] = ContextVar("retry_request", default=None)
 
 
@@ -73,25 +73,13 @@ def _claim(request: Request, body: bytes, db: Session) -> Response | None:
     lookup = select(table, table.c.response_json.is_(None).label("empty_response")).where(
         table.c.account_id == account_id, table.c.request_key == key,
     ).with_for_update()
-    for attempt in range(1, _MAX_CLAIM_ATTEMPTS + 1):
-        try:
-            db.execute(statement)
-            row = db.execute(lookup).one()
-            expired = row.created_at <= now - _RETENTION
-            if expired:
-                # A new receipt ID prevents a late response from overwriting the replacement.
-                db.execute(delete(table).where(table.c.id == row.id))
-                db.execute(table.insert().values(**values))
-            break
-        except OperationalError as exc:
-            if (
-                not is_mysql
-                or exc.orig.args[:1] != (_MYSQL_DEADLOCK,)
-                or attempt == _MAX_CLAIM_ATTEMPTS
-            ):
-                raise
-            # InnoDB aborted the transaction, so retry only the receipt claim on a clean session.
-            db.rollback()
+    db.execute(statement)
+    row = db.execute(lookup).one()
+    expired = row.created_at <= now - _RETENTION
+    if expired:
+        # A new receipt ID prevents a late response from overwriting the replacement.
+        db.execute(delete(table).where(table.c.id == row.id))
+        db.execute(table.insert().values(**values))
 
     if row.id != receipt_id and not expired:
         if row.fingerprint != values["fingerprint"]:
@@ -120,26 +108,63 @@ def _save_response(db: Session, receipt_id: str, response: Response) -> None:
     db.commit()
 
 
+def _is_deadlock(exc: OperationalError) -> bool:
+    if exc.orig.args[:1] == (_MYSQL_DEADLOCK,):
+        return True
+    # MySQL drops savepoints when it aborts the transaction, before SQLAlchemy can release them.
+    previous = exc.__context__
+    return (
+        exc.orig.args[:1] == (1305,)
+        and isinstance(previous, OperationalError)
+        and previous.orig.args[:1] == (_MYSQL_DEADLOCK,)
+    )
+
+
+def _is_mysql_deadlock(db: Session, exc: OperationalError) -> bool:
+    return db.get_bind().dialect.name == "mysql" and _is_deadlock(exc)
+
+
+def _retrying(endpoint, *, use_receipt: bool):
+    @wraps(endpoint)
+    async def guarded(*args, **kwargs):
+        db = kwargs["db"]
+        request = _request.get() if use_receipt else None
+        body = await request.body() if request is not None else None
+        for attempt in range(1, _MAX_WRITE_ATTEMPTS + 1):
+            try:
+                if request is not None:
+                    replay = await run_in_threadpool(_claim, request, body, db)
+                    if replay is not None:
+                        return replay
+                if iscoroutinefunction(endpoint):
+                    return await endpoint(*args, **kwargs)
+                return await run_in_threadpool(endpoint, *args, **kwargs)
+            except OperationalError as exc:
+                if not _is_mysql_deadlock(db, exc):
+                    raise
+                await run_in_threadpool(db.rollback)
+                if request is not None:
+                    request.state.pending_receipt = None
+                logger.warning("%s during write attempt %d", type(exc).__name__, attempt)
+                if attempt == _MAX_WRITE_ATTEMPTS:
+                    raise APIError(500, "internal_error", "Internal server error") from None
+
+    return guarded
+
+
 def retryable(endpoint):
     """Use with WriteRoute and a request-scoped dependency named `db`.
 
     Commit the domain write and its receipt together. The route stores the
-    rendered response in a separate transaction after the endpoint returns.
-    Dependencies must commit their own writes before the endpoint runs because
-    retrying a deadlocked claim rolls back pending writes in the shared session.
+    rendered response separately. Dependencies must commit their own writes
+    because a deadlock retries the entire transaction from the receipt claim.
     """
-    @wraps(endpoint)
-    async def guarded(*args, **kwargs):
-        request = _request.get()
-        if request is not None:
-            replay = await run_in_threadpool(_claim, request, await request.body(), kwargs["db"])
-            if replay is not None:
-                return replay
-        if iscoroutinefunction(endpoint):
-            return await endpoint(*args, **kwargs)
-        return await run_in_threadpool(endpoint, *args, **kwargs)
+    return _retrying(endpoint, use_receipt=True)
 
-    return guarded
+
+def retry_transaction(endpoint):
+    """Retry deadlocked local writes for endpoints that do not support receipts."""
+    return _retrying(endpoint, use_receipt=False)
 
 
 class WriteRoute(APIRoute):
@@ -158,9 +183,9 @@ class WriteRoute(APIRoute):
                     try:
                         # Store the public response after FastAPI has applied the response model.
                         await run_in_threadpool(_save_response, db, receipt_id, response)
-                    except Exception:
+                    except Exception as exc:
                         await run_in_threadpool(db.rollback)
-                        logger.exception("Could not save the response for an applied write")
+                        logger.error("Could not save the response for an applied write: %s", type(exc).__name__)
                 return response
             finally:
                 _request.reset(token)

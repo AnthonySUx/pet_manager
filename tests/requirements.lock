@@ -2,6 +2,7 @@ alembic==1.20.1
 annotated-doc==0.0.7
 annotated-types==0.8.0
 anyio==4.16.0
+attrs==26.1.0
 certifi==2026.11.20
 cffi==2.1.1 ; platform_python_implementation != 'PyPy'
 click==8.5.1
@@ -15,6 +16,8 @@ httptools==0.9.0
 httpx==0.29.0
 idna==3.22
 iniconfig==2.3.1
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
 mako==1.4.3
 markupsafe==3.0.4
 opentelemetry-api==1.46.2
@@ -30,6 +33,9 @@ pytest==9.2.0
 pytest-cov==7.1.0
 python-dotenv==1.2.4
 pyyaml==6.0.5
+referencing==0.37.0
+rpds-py==2026.9.1 ; python_full_version < '3.12'
+rpds-py==2026.12.2 ; python_full_version >= '3.12'
 ruff==0.17.8
 sqlalchemy==2.1.10
 starlette==1.11.2

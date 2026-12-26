@@ -18,7 +18,7 @@ cp .env.example .env
 
 将 `STOCK_MANAGER_URL` 设为 Stock Manager 的基础 URL。两个 API 都在本机运行时用 `http://127.0.0.1:8000`。在 Docker 中使用 API 容器能访问的 URL。该 URL 必须使用 HTTP 或 HTTPS，且不能带用户凭据、查询参数或片段。Pet Manager 启动时要求提供此配置。公开的 `/health` 端点不会请求 Stock Manager。
 
-将 `STOCK_MANAGER_CONFIRMATION_KEY` 设为与 Stock Manager 中的 `PET_MANAGER_CONFIRMATION_KEY` 相同的值。使用独立的至少 32 字节的密钥。在启动前替换占位值。该密钥用于核对移除成员的确认凭证，只应保存在两个后端。
+将 `STOCK_MANAGER_CONFIRMATION_KEY` 设为与 Stock Manager 中的 `PET_MANAGER_CONFIRMATION_KEY` 相同的值。使用独立的至少 32 字节的密钥。在启动前替换占位值。该密钥用于核对移除成员的确认凭证，只应保存在两个后端。更换密钥会让未使用的邀请码失效。
 
 ```sh
 docker compose up --wait mysql

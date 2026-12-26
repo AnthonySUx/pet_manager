@@ -6,12 +6,12 @@ from unicodedata import normalize
 from uuid import uuid4
 from zoneinfo import available_timezones, reset_tzpath
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from pet_manager.api.errors import APIError
-from pet_manager.api.models import ActivityLog, HouseholdSettings, Member, Space, utcnow
+from pet_manager.api.models import ActivityLog, HouseholdSettings, Invitation, Member, Space, utcnow
 from pet_manager.api.space_scope import current_space, use_space
 
 MAX_ID = 2**31 - 1
@@ -73,6 +73,10 @@ def lock_space(db: Session, space_id: int) -> Space:
     return space
 
 
+def lock_members(db: Session) -> list[Member]:
+    return list(db.scalars(select(Member).order_by(Member.id).with_for_update()))
+
+
 def lock_active_members(db: Session) -> list[Member]:
     return list(db.scalars(active_members().order_by(Member.id).with_for_update()))
 
@@ -96,11 +100,14 @@ def _available_name(preferred: str, members: list[Member]) -> str:
             return candidate
 
 
-def add_member(db: Session, account_id: int, preferred_name: str) -> Member:
+def add_member(
+    db: Session, account_id: int, preferred_name: str, color: str = DEFAULT_COLOR, *, members: list[Member] | None = None,
+) -> Member:
     """Add to a space whose caller already owns the write lock."""
-    members = list(db.scalars(select(Member).order_by(Member.id).with_for_update()))
+    if members is None:
+        members = lock_members(db)
     member = Member(
-        account_id=account_id, name=_available_name(preferred_name, members), color=DEFAULT_COLOR,
+        account_id=account_id, name=_available_name(preferred_name, members), color=color,
         position=max((row.position for row in members), default=-1) + 1,
     )
     db.add(member)
@@ -119,18 +126,19 @@ def record(db: Session, actor: Member, action: str, *, changes: dict | None = No
 
 def create_space(
     db: Session, *, account_id: int, account_name: str, kind: str, name: str, timezone: str | None,
+    source_space_id: int | None = None, color: str = DEFAULT_COLOR,
 ) -> tuple[Space, int]:
     space = Space(
         kind=kind, name=name, created_by_account_id=account_id,
-        remover_account_id=account_id if kind == "shared" else None,
+        remover_account_id=account_id if kind == "shared" else None, source_space_id=source_space_id,
     )
     db.add(space)
     db.flush()
     with use_space(db, space.id):
-        member = add_member(db, account_id, account_name)
+        member = add_member(db, account_id, account_name, color)
         db.add(HouseholdSettings(timezone=timezone))
         if kind == "shared":
-            record(db, member, "space.create")
+            record(db, member, "space.create" if source_space_id is None else "space.import")
         db.flush()
         return space, member.id
 
@@ -172,7 +180,10 @@ def require_shared(space: Space) -> None:
         raise APIError(409, "personal_space_locked", "This action requires a shared space")
 
 
-def archive(member: Member) -> None:
+def archive(db: Session, member: Member) -> None:
+    db.execute(delete(Invitation).where(
+        Invitation.invited_by_member_id == member.id, Invitation.code_hash.is_not(None),
+    ))
     member.archived_at = utcnow()
     member.account_id = None
 
@@ -190,7 +201,7 @@ def leave(db: Session, space: Space, actor: Member, members: list[Member], delet
     if space.remover_account_id == actor.account_id:
         successor = min(remaining, key=lambda member: (member.joined_at, member.id))
         space.remover_account_id = successor.account_id
-    archive(actor)
+    archive(db, actor)
     record(db, actor, "space.leave")
 
 

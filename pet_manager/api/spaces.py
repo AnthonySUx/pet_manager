@@ -103,7 +103,7 @@ def _authorize_header_space(account: Account, db: DB, space_header: SpaceHeader 
 def _space_response(space: Space, account: AccountIdentity, member_id: int, count: int) -> SpaceResponse:
     return SpaceResponse(
         id=space.id, kind=space.kind, name=space.name, member_id=member_id,
-        member_count=count, can_remove=space.remover_account_id == account.id,
+        member_count=count, can_remove=space.remover_account_id == account.id, imported=space.source_space_id is not None,
     )
 
 
@@ -183,7 +183,7 @@ def remove_member(
             confirmation, request.app.state.confirmation_key,
             account_id=account.id, space_id=space.id, member_id=target.id,
         )
-        service.archive(target)
+        service.archive(db, target)
         service.record(db, actor, "space.remove", changes={"member_id": target.id})
         db.commit()
     return Response(status_code=204)

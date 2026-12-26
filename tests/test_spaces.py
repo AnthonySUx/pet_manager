@@ -259,6 +259,9 @@ def test_last_leave_confirmation_cascades_without_reusing_ids(api, migrated_data
     error(request(api, "POST", path, body={}), 409, "last_member_confirmation_required")
     error(request(api, "POST", path, body={"delete_household": "true"}), 422, "validation_error")
     assert {row.action for row in data(migrated_database, ActivityLog, ActivityLog.space_id == home_id)} == {"space.create"}
+    for who, space_id in [("a", home_id), ("b", other["id"])]:
+        invite = request(api, "POST", f"/api/spaces/{space_id}/invites", who=who, body={"type": "code"})
+        assert invite.status_code == 201, invite.text
     key = str(uuid4())
     first = request(api, "POST", path, body={"delete_household": True}, key=key)
     replay = request(api, "POST", path, body={"delete_household": True}, key=key)
@@ -274,7 +277,10 @@ def test_last_leave_confirmation_cascades_without_reusing_ids(api, migrated_data
                 for fk in inspector.get_foreign_keys(table.name)
             )
             assert connection.scalar(select(func.count()).select_from(table).where(table.c.space_id == home_id)) == 0
-            assert connection.scalar(select(func.count()).select_from(table).where(table.c.space_id == other["id"])) == 1
+            other_count = 2 if table is ActivityLog.__table__ else 1
+            assert connection.scalar(select(func.count()).select_from(
+                table,
+            ).where(table.c.space_id == other["id"])) == other_count
     assert data(migrated_database, Space, Space.id == home_id) == []
     newest = create(api)
     assert newest["id"] > max(home_id, other["id"])
