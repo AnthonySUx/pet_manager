@@ -1,3 +1,5 @@
+import asyncio
+import json
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -8,6 +10,7 @@ import httpx
 import pytest
 from alembic import command
 from fastapi.testclient import TestClient
+from httpx import AsyncClient
 from sqlalchemy import event, insert, select
 
 from pet_manager.api import main
@@ -222,17 +225,21 @@ def _seed_household_accounts(database):
         ])
 
 
-def _race_space_lock(database, operations):
-    barrier = Barrier(_WORKERS, timeout=10)
+def _race_space_lock(database, operations, *, space_id=None):
+    workers = len(operations)
+    barrier = Barrier(workers, timeout=10)
     mutex = Lock()
     connections = set()
     deadlocks = []
 
-    def align(connection, _cursor, statement, _params, _context, _many):
+    def align(connection, _cursor, statement, parameters, _context, _many):
         if not statement.startswith("SELECT spaces.id,") or "FOR UPDATE" not in statement:
             return
+        values = parameters.values() if isinstance(parameters, dict) else parameters
+        if space_id is not None and space_id not in values:
+            return
         with mutex:
-            if len(connections) == _WORKERS:
+            if len(connections) == workers:
                 return
             connections.add(id(connection.connection.driver_connection))
         barrier.wait()
@@ -245,12 +252,12 @@ def _race_space_lock(database, operations):
     event.listen(database, "before_cursor_execute", align)
     event.listen(database, "handle_error", count_error)
     try:
-        with ThreadPoolExecutor(max_workers=_WORKERS) as pool:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
             results = list(pool.map(lambda operation: operation(), operations))
     finally:
         event.remove(database, "before_cursor_execute", align)
         event.remove(database, "handle_error", count_error)
-    assert len(connections) == _WORKERS
+    assert len(connections) == workers
     assert not deadlocks, deadlocks
     return results
 
@@ -344,3 +351,73 @@ def test_mysql_concurrent_trash_writes(mysql_api, mysql_database, scenario):
                 (record_id, None) for record_id in retained
             ]
         assert len(_activity_rows(mysql_database, "trash.restore")) == len(retained)
+
+
+@pytest.mark.parametrize("other", ["cleanup", "join", "leave", "settings"])
+def test_mysql_account_cleanup_shares_the_space_lock(mysql_api, mysql_database, other):
+    from pet_manager.api.account_cleanup_job import run_account_cleanup
+    from pet_manager.api.auth import AccountService
+    from pet_manager.api.models import MissingAccount
+
+    _seed_household_accounts(mysql_database)
+    now = utcnow()
+    with mysql_database.begin() as connection:
+        connection.execute(insert(MissingAccount).values(account_id=1, first_missing_at=now - timedelta(days=1)))
+        if other == "join":
+            invite_id = connection.execute(insert(Invitation).values(
+                account_id=9, space_id=_SHARED_SPACE, invited_by_member_id=_SHARED_SPACE,
+                name="Joining member", color="#123456",
+            )).inserted_primary_key[0]
+
+    def respond(request):
+        queried = json.loads(request.content)["account_ids"]
+        return httpx.Response(200, json={"existing": [account for account in queried if account != 1]})
+
+    def cleanup():
+        async def run():
+            async with AsyncClient(transport=httpx.MockTransport(respond), trust_env=False) as client:
+                service = AccountService(client, httpx.URL("https://stock.test/api/account"))
+                await run_account_cleanup(mysql_database, service, b"k" * 32, now, asyncio.Event())
+
+        asyncio.run(run())
+
+    if other == "cleanup":
+        competing = cleanup
+    elif other == "join":
+        def competing():
+            return _household_write(mysql_api, 9, "POST", f"/api/invitations/{invite_id}/accept")
+    elif other == "leave":
+        def competing():
+            return _household_write(mysql_api, 2, "POST", f"/api/spaces/{_SHARED_SPACE}/leave", {})
+    else:
+        def competing():
+            return _household_write(mysql_api, 2, "PATCH", "/api/household-settings", {"day_start_hour": 7})
+
+    _, response = _race_space_lock(mysql_database, [cleanup, competing], space_id=_SHARED_SPACE)
+    if other != "cleanup":
+        assert response.status_code == (204 if other == "leave" else 200), response.text
+
+    with mysql_database.connect() as connection:
+        assert connection.scalar(select(Space.id).where(Space.personal_owner_id == 1)) is None
+        assert connection.scalar(select(MissingAccount.account_id)) is None
+        members = connection.execute(select(Member.id, Member.account_id, Member.archived_at).where(
+            Member.space_id == _SHARED_SPACE,
+        )).all()
+        actor, = (member for member in members if member.id == _SHARED_SPACE)
+        assert actor.account_id is None and actor.archived_at is not None
+        expected = set(_ACCOUNTS) - {1}
+        if other == "join":
+            expected.add(9)
+        if other == "leave":
+            expected.remove(2)
+        assert {member.account_id for member in members if member.archived_at is None} == expected
+        if other == "settings":
+            assert connection.scalar(select(HouseholdSettings.day_start_hour).where(
+                HouseholdSettings.space_id == _SHARED_SPACE,
+            )) == 7
+        remover = connection.scalar(select(Space.remover_account_id).where(Space.id == _SHARED_SPACE))
+        assert remover in expected
+    events = _activity_rows(mysql_database, "space.leave")
+    system_leave, = (row for row in events if row.source == "system")
+    assert system_leave.member_id == _SHARED_SPACE
+    assert len(events) == (2 if other == "leave" else 1)

@@ -72,6 +72,14 @@ def _read_response(response: httpx.Response) -> object:
         return None
 
 
+class AccountCheckFailed(Exception):
+    """A sanitized reason to discard the nightly account check."""
+
+
+def _invalid_json_constant(_value):
+    raise ValueError("Invalid JSON constant")
+
+
 class AccountService:
     def __init__(self, client: httpx.AsyncClient, endpoint: httpx.URL):
         self._client = client
@@ -101,6 +109,33 @@ class AccountService:
                 if len(self._cache) == _CACHE_LIMIT:
                     self._cache.popitem(last=False)
             self._cache[key] = (received_at + _CACHE_TTL, account)
+
+    async def existing_accounts(self, account_ids: list[int], service_key: bytes) -> set[int]:
+        path = self._endpoint.raw_path.removesuffix(b"/api/account") + b"/api/internal/accounts/exists"
+        try:
+            response = await self._client.post(
+                self._endpoint.copy_with(raw_path=path),
+                json={"account_ids": account_ids},
+                headers={"Authorization": b"Bearer " + service_key},
+                follow_redirects=False,
+            )
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
+            raise AccountCheckFailed(type(exc).__name__) from None
+        if response.status_code != 200:
+            raise AccountCheckFailed(f"HTTP {response.status_code}")
+        try:
+            body = response.json(object_pairs_hook=tuple, parse_constant=_invalid_json_constant)
+        except (ValueError, RecursionError):
+            raise AccountCheckFailed("invalid JSON") from None
+        # Read the field once without trusting a duplicate key to overwrite the first answer.
+        values = [value for name, value in body if name == "existing"] if isinstance(body, tuple) else []
+        existing = values[0] if len(values) == 1 else None
+        if not isinstance(existing, list) or any(type(account_id) is not int for account_id in existing):
+            raise AccountCheckFailed("invalid existing list")
+        result = set(existing)
+        if len(result) != len(existing) or not result.issubset(account_ids):
+            raise AccountCheckFailed("unexpected existing IDs")
+        return result
 
     async def household_data(self, token: str, space_id: int | None = None) -> object:
         path = self._endpoint.path.removesuffix("account") + "spaces"

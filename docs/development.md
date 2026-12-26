@@ -34,6 +34,10 @@ curl --fail http://127.0.0.1:8001/health
 
 To use SQLite for local development, set `DATABASE_URL=sqlite:///./pet_manager.db` in `.env` and run the migration and API commands above. The API requires a database URL and the latest migration. Set `API_DOCS_ENABLED=true` in `.env` and restart to enable `/docs`, `/redoc`, and `/openapi.json`.
 
+Nightly account cleanup is disabled when `STOCK_MANAGER_SERVICE_KEY` is empty. To enable it, use the same service key as Stock Manager's `PET_MANAGER_SERVICE_KEY` and a `STOCK_MANAGER_URL` that can reach its internal endpoint. The service key must be at least 32 bytes and differ from the confirmation key.
+
+Cleanup first runs at the next 19:00 UTC. It requires two successive valid nightly observations of absence at least 20 hours apart. A valid report of existence clears the pending confirmation. A failed batch, all accounts missing, or more than three missing accounts that exceed 20% of the queried accounts leaves data and confirmations untouched.
+
 ## Run tests
 
 With the virtual environment activated, install the development lock and run lint and the default SQLite suite. The concurrent write test uses a SQLite file so both requests get separate connections.
