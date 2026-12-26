@@ -66,6 +66,12 @@ python -m alembic heads
 
 Keep a single Alembic head.
 
+## Household data
+
+Use `record_day` when saving a record that belongs to a household day. Pass the UTC timestamp and the household settings at the time of the write.
+
+A model that supports recently deleted records must inherit `Trashable` and `SpaceScoped`, then register its kind and title function. Lock the space before moving a record to trash. Use `include_deleted=True` explicitly for maintenance or restore queries. The startup and hourly jobs purge records after 30 days.
+
 ## Update dependency locks
 
 Install `uv` and update the ranges in `pyproject.toml` as needed. Compile the runtime lock first and use it to constrain the development lock.

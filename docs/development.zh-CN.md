@@ -66,6 +66,12 @@ python -m alembic heads
 
 始终保留一个 Alembic head。
 
+## 家庭数据
+
+保存需要归属日期的记录时，调用 `record_day`，传入 UTC 时间和写入当时的家庭设置。
+
+支持最近删除的模型须继承 `Trashable` 和 `SpaceScoped`，并登记种类和取标题的函数。移到最近删除前先锁住空间。维护或恢复查询需要显式使用 `include_deleted=True`。服务启动时和每小时运行清理，彻底删除已满 30 天的记录。
+
 ## 更新依赖锁文件
 
 安装 `uv`，按需更新 `pyproject.toml` 中的版本范围。先生成运行时锁文件，再用它约束开发锁文件。
