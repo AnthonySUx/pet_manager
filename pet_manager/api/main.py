@@ -24,6 +24,7 @@ from pet_manager.api.errors import (
     unexpected_error_handler,
 )
 from pet_manager.api.idempotency import prune_receipts
+from pet_manager.api.invitations import router as invitations_router
 from pet_manager.api.schema_version import check_schema_current
 from pet_manager.api.spaces import router as spaces_router
 
@@ -91,6 +92,7 @@ def create_app(*, engine: Engine | None = None, docs_enabled: bool | None = None
     app.add_exception_handler(Exception, unexpected_error_handler)
 
     app.include_router(spaces_router, prefix="/api")
+    app.include_router(invitations_router, prefix="/api")
 
     @app.get("/health")
     def health() -> dict[str, str]:

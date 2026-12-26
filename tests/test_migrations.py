@@ -1,13 +1,16 @@
 from io import StringIO
+from sqlite3 import SQLITE_CONSTRAINT_CHECK
 from uuid import uuid4
 
+import pytest
 from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import inspect, select
+from sqlalchemy import MetaData, Table, inspect, select
+from sqlalchemy.exc import DBAPIError
 
-from pet_manager.api.models import Base, WriteReceipt
+from pet_manager.api.models import Base, Space, WriteReceipt, utcnow
 from pet_manager.api.schema_version import alembic_config
 
 
@@ -79,3 +82,42 @@ def test_online_migration_uses_explicit_url(tmp_path, monkeypatch):
         assert set(inspect(engine).get_table_names()) == EXPECTED_TABLES
     finally:
         engine.dispose()
+
+
+def test_invitation_migration_preserves_existing_household_data(database, migrate):
+    migrate(command.upgrade, "0002")
+
+    def snapshot(tables):
+        with database.connect() as connection:
+            return [connection.execute(select(table)).all() for table in tables]
+
+    with database.begin() as connection:
+        previous = MetaData()
+        names = ["spaces", "members", "household_settings", "activity_log"]
+        tables = [Table(name, previous, autoload_with=connection) for name in names]
+        spaces, members, settings, activity = tables
+        connection.execute(spaces.insert(), {
+            "id": 31, "kind": "personal", "name": "Existing", "created_by_account_id": 1,
+        })
+        connection.execute(members.insert(), {
+            "id": 31, "space_id": 31, "account_id": 1, "name": "Existing", "color": "#007AFF",
+            "position": 0, "joined_at": utcnow(),
+        })
+        connection.execute(settings.insert(), {"space_id": 31, "timezone": "Asia/Tokyo"})
+        connection.execute(activity.insert(), {
+            "space_id": 31, "member_id": 31, "action": "member.update", "entity_type": "member",
+            "entity_id": "31", "changes": {}, "operation_id": str(uuid4()), "source": "app", "occurred_at": utcnow(),
+        })
+    existing = snapshot(tables)
+    migrate(command.upgrade, "head")
+    assert snapshot(tables) == existing
+    with database.begin() as connection, pytest.raises(DBAPIError) as rejected:
+        connection.execute(Space.__table__.update().where(Space.id == 31).values(source_space_id=57))
+    original = rejected.value.orig
+    if database.dialect.name == "mysql":
+        assert original.args[0] == 3819
+    else:
+        assert original.sqlite_errorcode == SQLITE_CONSTRAINT_CHECK
+    migrate(command.downgrade, "0002")
+    assert snapshot(tables) == existing
+    assert "source_space_id" not in {column["name"] for column in inspect(database).get_columns("spaces")}
