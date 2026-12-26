@@ -18,6 +18,7 @@ def isolate_environment(monkeypatch):
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.delenv("API_DOCS_ENABLED", raising=False)
     monkeypatch.setenv("STOCK_MANAGER_URL", "http://stock-manager.test")
+    monkeypatch.setenv("STOCK_MANAGER_CONFIRMATION_KEY", "disposable-confirmation-key-for-tests")
 
 
 def pytest_sessionstart():

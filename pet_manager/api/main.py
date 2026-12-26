@@ -14,6 +14,7 @@ from starlette.concurrency import run_in_threadpool
 
 from pet_manager import __version__
 from pet_manager.api.auth import AccountService, stock_manager_account_url
+from pet_manager.api.confirmation import confirmation_key
 from pet_manager.api.db import database_engine, load_local_env, require_database_url
 from pet_manager.api.errors import (
     APIError,
@@ -24,6 +25,7 @@ from pet_manager.api.errors import (
 )
 from pet_manager.api.idempotency import prune_receipts
 from pet_manager.api.schema_version import check_schema_current
+from pet_manager.api.spaces import router as spaces_router
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +50,7 @@ def create_app(*, engine: Engine | None = None, docs_enabled: bool | None = None
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         endpoint = stock_manager_account_url()
+        app.state.confirmation_key = confirmation_key()
         active_engine = engine if engine is not None else database_engine(require_database_url())
         try:
             await run_in_threadpool(check_schema_current, active_engine)
@@ -86,6 +89,8 @@ def create_app(*, engine: Engine | None = None, docs_enabled: bool | None = None
     app.add_exception_handler(HTTPException, http_error_handler)
     app.add_exception_handler(RequestValidationError, request_validation_error_handler)
     app.add_exception_handler(Exception, unexpected_error_handler)
+
+    app.include_router(spaces_router, prefix="/api")
 
     @app.get("/health")
     def health() -> dict[str, str]:

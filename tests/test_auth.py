@@ -307,7 +307,7 @@ def test_no_database_checkout_until_stock_manager_returns(session_app, session_c
     finally:
         event.remove(migrated_database, "checkout", checkout)
     assert response.status_code == 200
-    assert events == ["received", "checkout"]
+    assert events == ["received", "checkout", "checkout"]
 
 
 def test_overlapping_authentication_does_not_block_another_account(session_app, stock):

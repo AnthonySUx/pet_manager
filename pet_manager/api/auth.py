@@ -15,9 +15,11 @@ import httpx
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from pet_manager.api.db import get_session
 from pet_manager.api.errors import APIError
+from pet_manager.api.space_services import ensure_personal_space
 
 logger = logging.getLogger(__name__)
 _bearer = HTTPBearer(auto_error=False, scheme_name="session")
@@ -140,5 +142,6 @@ async def require_account(
 
     # The session acquires a connection only when it first issues a database operation.
     account = await request.app.state.account_service.identify(credentials.credentials)
+    await run_in_threadpool(ensure_personal_space, db, account.id, account.display_name)
     db.info["account_id"] = account.id
     return account

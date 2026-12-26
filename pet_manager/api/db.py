@@ -11,6 +11,8 @@ from sqlalchemy.engine import Engine, URL, make_url
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
+from pet_manager.api.space_scope import SpaceSession
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -58,5 +60,5 @@ def _enable_sqlite_foreign_keys(connection, record) -> None:
 
 
 def get_session(request: Request) -> Iterator[Session]:
-    with Session(request.app.state.engine, autoflush=False) as db:
+    with SpaceSession(request.app.state.engine, autoflush=False) as db:
         yield db
