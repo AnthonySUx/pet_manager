@@ -2,6 +2,8 @@
 
 English · [简体中文](development.zh-CN.md)
 
+For production, see the [deployment guide](deploy.md).
+
 ## Start locally
 
 Run from the repository root with Python 3.11 and Docker Compose.

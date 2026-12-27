@@ -1,0 +1,64 @@
+name: pet-manager-prod
+
+services:
+  pet-mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: pet_manager
+      MYSQL_USER: pet_manager
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in the production .env}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in the production .env}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - MYSQL_PWD="$${MYSQL_PASSWORD}" mysql --protocol=tcp --host=127.0.0.1 --user="$${MYSQL_USER}" "$${MYSQL_DATABASE}" --execute="SELECT 1" >/dev/null
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks:
+      - internal
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  pet-api:
+    image: pet-manager-api:current
+    build: .
+    restart: unless-stopped
+    stop_grace_period: 60s
+    environment:
+      DATABASE_URL: mysql+pymysql://pet_manager:${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in the production .env}@pet-mysql:3306/pet_manager
+      STOCK_MANAGER_URL: ${STOCK_MANAGER_URL:-http://api:8000}
+      STOCK_MANAGER_CONFIRMATION_KEY: ${STOCK_MANAGER_CONFIRMATION_KEY:?Set STOCK_MANAGER_CONFIRMATION_KEY in the production .env}
+      STOCK_MANAGER_SERVICE_KEY: ${STOCK_MANAGER_SERVICE_KEY:-}
+      API_DOCS_ENABLED: "false"
+    depends_on:
+      pet-mysql:
+        condition: service_healthy
+    networks:
+      - internal
+      - proxy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  internal:
+    internal: true
+  proxy:
+    external: true
+    name: stock-manager-prod_proxy
+
+volumes:
+  mysql_data:

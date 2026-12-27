@@ -2,6 +2,8 @@
 
 简体中文 · [English](development.md)
 
+生产环境请参阅[部署说明](deploy.zh-CN.md)。
+
 ## 本机启动
 
 在仓库根目录运行。需要 Python 3.11 和 Docker Compose。
