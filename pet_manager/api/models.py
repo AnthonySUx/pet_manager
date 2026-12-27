@@ -15,6 +15,13 @@ class Base(DeclarativeBase):
     pass
 
 
+class MissingAccount(Base):
+    __tablename__ = "missing_accounts"
+
+    account_id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    first_missing_at: Mapped[datetime] = mapped_column(DateTime().with_variant(DATETIME(fsp=6), "mysql"))
+
+
 class WriteReceipt(Base):
     __tablename__ = "write_receipts"
     __table_args__ = (

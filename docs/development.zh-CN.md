@@ -34,6 +34,10 @@ curl --fail http://127.0.0.1:8001/health
 
 如果用 SQLite 做本机开发，在 `.env` 中设置 `DATABASE_URL=sqlite:///./pet_manager.db`，然后运行上面的迁移和 API 启动命令。API 要求设置数据库 URL，并将数据库迁移到最新版本。在 `.env` 中设置 `API_DOCS_ENABLED=true` 后重启，可启用 `/docs`、`/redoc` 和 `/openapi.json`。
 
+`STOCK_MANAGER_SERVICE_KEY` 为空时关闭每晚账号清理。启用时使用与 Stock Manager 的 `PET_MANAGER_SERVICE_KEY` 相同的服务密钥，并让 `STOCK_MANAGER_URL` 指向能访问其内部接口的地址。服务密钥至少 32 字节，且必须与确认密钥不同。
+
+清理最早在下一个 UTC 19:00 运行。只有连续两次有效的夜间查询都确认账号不存在，且间隔至少 20 小时，才会清理。有效回答确认账号存在时取消等待。任一批失败、所有账号都不存在，或不存在的账号超过三个且占查询总数的比例超过 20% 时，数据和等待确认均保持原样。
+
 ## 运行测试
 
 激活虚拟环境后，按开发锁文件安装依赖，再运行代码检查和默认的 SQLite 测试。并发写入测试使用 SQLite 文件，使两个请求各自使用独立连接。

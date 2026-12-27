@@ -12,6 +12,7 @@ from starlette.exceptions import HTTPException
 from starlette.concurrency import run_in_threadpool
 
 from pet_manager import __version__
+from pet_manager.api.account_cleanup_job import nightly_account_cleanup, service_key
 from pet_manager.api.activity import router as activity_router
 from pet_manager.api.auth import AccountService, stock_manager_account_url
 from pet_manager.api.confirmation import confirmation_key
@@ -61,6 +62,7 @@ def create_app(*, engine: Engine | None = None, docs_enabled: bool | None = None
     async def lifespan(app: FastAPI):
         endpoint = stock_manager_account_url()
         app.state.confirmation_key = confirmation_key()
+        cleanup_key = service_key(app.state.confirmation_key)
         active_engine = engine if engine is not None else database_engine(require_database_url())
         try:
             await run_in_threadpool(check_schema_current, active_engine)
@@ -77,12 +79,16 @@ def create_app(*, engine: Engine | None = None, docs_enabled: bool | None = None
             ) as client:
                 app.state.account_service = AccountService(client, endpoint)
                 stop = asyncio.Event()
-                cleanup = asyncio.create_task(_prune_periodically(active_engine, stop))
+                tasks = [asyncio.create_task(_prune_periodically(active_engine, stop))]
+                if cleanup_key is not None:
+                    tasks.append(asyncio.create_task(
+                        nightly_account_cleanup(active_engine, app.state.account_service, cleanup_key, stop),
+                    ))
                 try:
                     yield
                 finally:
                     stop.set()
-                    await cleanup
+                    await asyncio.gather(*tasks)
         finally:
             if engine is None:
                 await run_in_threadpool(active_engine.dispose)

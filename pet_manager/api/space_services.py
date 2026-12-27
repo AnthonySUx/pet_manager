@@ -113,12 +113,14 @@ def add_member(
     return member
 
 
-def record(db: Session, actor: Member, action: str, *, changes: dict | None = None) -> None:
+def record(
+    db: Session, actor: Member, action: str, *, changes: dict | None = None, source: str = "app",
+) -> None:
     entity_type = action.split(".", 1)[0]
     db.add(ActivityLog(
         member_id=actor.id, action=action, entity_type=entity_type,
         entity_id=str(actor.id if entity_type == "member" else current_space(db)),
-        changes=changes or {}, operation_id=str(uuid4()), source="app",
+        changes=changes or {}, operation_id=str(uuid4()), source=source,
     ))
 
 
@@ -187,13 +189,15 @@ def archive(db: Session, member: Member) -> None:
     ))
 
 
-def leave(db: Session, space: Space, actor: Member, members: list[Member], delete_household: bool) -> None:
+def leave(
+    db: Session, space: Space, actor: Member, members: list[Member], delete_household: bool, *, source: str = "app",
+) -> None:
     require_shared(space)
     remaining = [member for member in members if member is not actor]
     if not remaining:
         if not delete_household:
             raise APIError(409, "last_member_confirmation_required", "Leaving deletes this household")
-        record(db, actor, "space.leave")
+        record(db, actor, "space.leave", source=source)
         db.flush()
         db.delete(space)
         return
@@ -201,7 +205,7 @@ def leave(db: Session, space: Space, actor: Member, members: list[Member], delet
         successor = min(remaining, key=lambda member: (member.joined_at, member.id))
         space.remover_account_id = successor.account_id
     archive(db, actor)
-    record(db, actor, "space.leave")
+    record(db, actor, "space.leave", source=source)
 
 
 def removal_target(space: Space, actor: Member, members: list[Member], member_id: int | None) -> Member:
