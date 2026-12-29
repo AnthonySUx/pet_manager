@@ -214,3 +214,58 @@ def test_cleanup_and_poll_schedulers_run_without_real_delays(migrated_database, 
 
     asyncio.run(run())
     assert "Nightly account cleanup failed: RuntimeError" in caplog.text
+
+
+@pytest.mark.parametrize("loop", ["poll_forever", "hints_forever", "cleanup_forever"])
+@pytest.mark.parametrize("turns", range(10))
+def test_shutdown_racing_with_account_status_response(migrated_database, clock, monkeypatch, loop, turns):
+    from conftest import NOTIFY_KEYS
+    from pet_manager.api.main import create_app
+
+    async def dormant(self, stop=None):
+        await (stop if stop is not None else asyncio.Event()).wait()
+
+    for name in ("poll_forever", "hints_forever", "cleanup_forever"):
+        if name != loop:
+            monkeypatch.setattr(account_sync.AccountSync, name, dormant)
+
+    clock.now = datetime(2026, 8, 8, 19)
+    with migrated_database.begin() as connection:
+        if loop == "cleanup_forever":
+            seed_account(connection, 1, state="deleted", deleted_seen_at=clock() - timedelta(days=1))
+        else:
+            seed_account(connection, 1)
+
+    async def run():
+        request_sent, release_response, response_sent = (asyncio.Event() for _ in range(3))
+
+        async def respond(request):
+            assert request.url.path == "/internal/v1/accounts/status"
+            request_sent.set()
+            await release_response.wait()
+            entry = {"account_id": subject(1), "state": "deleted"} if loop == "cleanup_forever" else active(1, 2)
+            response = httpx.Response(200, json={"service_id": SERVICE_ID, "accounts": [entry]})
+            response_sent.set()
+            return response
+
+        app = create_app(engine=migrated_database, clock=clock, transport=httpx.MockTransport(respond))
+        lifespan = app.router.lifespan_context(app)
+        await lifespan.__aenter__()
+        try:
+            async with asyncio.timeout(2):
+                if loop == "hints_forever":
+                    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://local.test") as api:
+                        hint = await api.post("/api/internal/account-changed", headers=bearer(NOTIFY_KEYS[0]),
+                                              json={"account_id": subject(1)})
+                    assert hint.status_code == 202
+                await request_sent.wait()
+                release_response.set()
+                await response_sent.wait()
+                for _ in range(turns):
+                    await asyncio.sleep(0)
+        finally:
+            release_response.set()
+            async with asyncio.timeout(2):
+                await lifespan.__aexit__(None, None, None)
+
+    asyncio.run(run())

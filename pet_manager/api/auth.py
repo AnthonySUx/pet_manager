@@ -13,12 +13,13 @@ from sqlalchemy.orm import Session
 
 from pet_manager.api.db import begin_write, get_session
 from pet_manager.api.errors import APIError
-from pet_manager.api.models import Account, AccountSession
+from pet_manager.api.models import Account, AccountSession, utcnow
 
 _bearer = HTTPBearer(auto_error=False, scheme_name="session")
 _token_format = re.compile(r"[A-Za-z0-9_-]{43}")
 SESSION_LIFETIME = timedelta(days=30)
 _SESSION_REFRESH = timedelta(hours=1)
+_PURGE_BATCH_SIZE = 500
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,3 +90,29 @@ def require_account(
             session.last_used_at = now
         db.commit()
     return identity
+
+
+def _expired_session_ids(engine, cutoff, after_id):
+    statement = (
+        select(AccountSession.id)
+        .where(AccountSession.last_used_at <= cutoff, AccountSession.id > after_id)
+        .order_by(AccountSession.id)
+        .limit(_PURGE_BATCH_SIZE)
+    )
+    with Session(engine) as db:
+        return list(db.scalars(statement))
+
+
+def prune_expired_sessions(engine, clock=utcnow):
+    cutoff = clock() - SESSION_LIFETIME
+    after_id = 0
+    while ids := _expired_session_ids(engine, cutoff, after_id):
+        with Session(engine) as db:
+            begin_write(db)
+            for session_id in ids:
+                # Acquire each primary key in order and recheck activity after discovery.
+                session = db.get(AccountSession, session_id, with_for_update=True)
+                if session is not None and session.last_used_at <= cutoff:
+                    db.delete(session)
+            db.commit()
+        after_id = ids[-1]

@@ -751,6 +751,10 @@ paths:
         schema:
           type: string
           format: uuid
+        description: |
+          A new lowercase UUID per write. Send the same one when retrying. Kept for 7 days. A replayed response has the header `Idempotency-Replayed: true`.
+
+          每次写入用一个新的小写 UUID，重试时用同一个。保留 7 天。重放的返回带有 `Idempotency-Replayed: true`。
       responses:
         '204':
           description: |

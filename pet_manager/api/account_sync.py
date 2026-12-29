@@ -10,7 +10,7 @@ from starlette.concurrency import run_in_threadpool
 
 from pet_manager.api import account_cleanup, auth
 from pet_manager.api.db import begin_write
-from pet_manager.api.errors import APIError
+from pet_manager.api.errors import APIError, sanitized_stack
 from pet_manager.api.models import Account
 from pet_manager.api.space_scope import SpaceSession
 
@@ -105,7 +105,7 @@ class AccountSync:
                 if rows:
                     await self._fetch_and_apply(rows)
         except Exception as exc:
-            logger.warning("Account status hint failed: %s", type(exc).__name__)
+            logger.warning("Account status hint failed: %s%s", type(exc).__name__, sanitized_stack(exc))
         finally:
             self._queue.task_done()
 
@@ -122,16 +122,17 @@ class AccountSync:
                     for batch in _batches(rows):
                         try:
                             await self._fetch_and_apply(batch)
-                        except APIError:
+                        except APIError as exc:
                             failed = True
-                            logger.warning("Account status batch discarded")
+                            logger.warning("Account status batch discarded: %s%s",
+                                           type(exc).__name__, sanitized_stack(exc))
                     if failed:
                         return
                 else:
                     await self.service.check_config()
                 self.last_success = self.clock()
         except Exception as exc:
-            logger.warning("Account sync failed: %s", type(exc).__name__)
+            logger.warning("Account sync failed: %s%s", type(exc).__name__, sanitized_stack(exc))
 
     async def poll_forever(self, stop):
         while not stop.is_set():
@@ -154,8 +155,9 @@ class AccountSync:
             for batch in _batches(candidates):
                 try:
                     statuses = await self.service.status([subject for _, subject in batch])
-                except APIError:
-                    logger.warning("Account cleanup status batch discarded")
+                except APIError as exc:
+                    logger.warning("Account cleanup status batch discarded: %s%s",
+                                   type(exc).__name__, sanitized_stack(exc))
                     return
                 for account_id, subject in batch:
                     status = statuses[subject]
@@ -172,7 +174,8 @@ class AccountSync:
                     await run_in_threadpool(action)
                     self._lower.discard(account_id)
                 except Exception as exc:
-                    logger.error("Account cleanup failed for local account %d: %s", account_id, type(exc).__name__)
+                    logger.error("Account cleanup failed for local account %d: %s%s",
+                                 account_id, type(exc).__name__, sanitized_stack(exc))
 
     async def cleanup_forever(self, stop):
         previous = None
@@ -189,4 +192,4 @@ class AccountSync:
                     try:
                         await self.cleanup_once()
                     except Exception as exc:
-                        logger.error("Nightly account cleanup failed: %s", type(exc).__name__)
+                        logger.error("Nightly account cleanup failed: %s%s", type(exc).__name__, sanitized_stack(exc))

@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 
 from pet_manager.api import auth
 from pet_manager.api import invite_services as service
-from pet_manager.api.account_client import Subject
+from pet_manager.api.account_client import InboundUUID, Subject
 from pet_manager.api.accounts import get_or_insert_account
 from pet_manager.api.db import begin_write
 from pet_manager.api import space_services as spaces
@@ -33,7 +33,7 @@ def _distinct(ids):
 
 
 IDList = Annotated[list[PositiveID], Field(min_length=1, max_length=50), AfterValidator(_distinct)]
-SubjectList = Annotated[list[Subject], Field(min_length=1, max_length=50), AfterValidator(_distinct)]
+SubjectList = Annotated[list[InboundUUID], Field(min_length=1, max_length=50), AfterValidator(_distinct)]
 
 
 class ImportRequest(BaseModel):

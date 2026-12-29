@@ -208,6 +208,8 @@ def test_purge_batches_keep_going_and_recheck_after_discovery(trash_table, api, 
     monkeypatch.setattr(trash, "_purge_space", purge)
     trash.purge_trash(trash_table)
     assert "Could not purge expired trash" in caplog.text
+    assert "SQLAlchemyError" in caplog.text and "in purge" in caplog.text
+    assert "Batch unavailable" not in caplog.text
     assert {(row.id, row.deleted_at) for row in data(trash_table, TrashTestRecord)} == {
         (skipped, cutoff), (rescued, None), (fresh, cutoff + timedelta(microseconds=1)),
     }
@@ -251,6 +253,8 @@ def test_purge_more_than_one_full_batch_and_continue_after_failed_scan(trash_tab
     monkeypatch.setattr(trash, "_expired_batch", scan)
     trash.purge_trash(trash_table)
     assert "Could not find expired trash for kind failed_kind" in caplog.text
+    assert "RuntimeError" in caplog.text and "in scan" in caplog.text
+    assert "Kind unavailable" not in caplog.text
     assert len(calls) == 4
     assert [row.id for row in data(trash_table, TrashTestRecord)] == [live]
 

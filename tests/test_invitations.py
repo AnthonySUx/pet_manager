@@ -795,3 +795,26 @@ def test_deleted_account_is_not_an_invitation_candidate(api, migrated_database):
     error(denied, 422, "invite_target_invalid")
     assert denied.json()["params"]["account_ids"] == [subject(2)]
     assert not data(migrated_database, Invitation)
+
+
+def test_direct_invitation_normalizes_subjects_before_duplicates_and_output(api, contract, monkeypatch):
+    member = 0xABCD
+    monkeypatch.setitem(STOCK_NAMES, member, "Casey")
+    api.stock.households[22].append(member)
+    home = open_household(api)["id"]
+    path = INVITES.format(space_id=home)
+    canonical = subject(member)
+    uppercase = canonical.upper()
+    assert uppercase != canonical
+
+    repeated = request(api, "POST", path, body={"type": "members", "account_ids": [uppercase, canonical]})
+    check_response(contract, repeated, INVITES, status=422, code="validation_error")
+
+    missing = subject(0xFEDC)
+    invalid = request(api, "POST", path, body={"type": "members", "account_ids": [missing.upper()]})
+    check_response(contract, invalid, INVITES, status=422, code="invite_target_invalid")
+    assert invalid.json()["params"]["account_ids"] == [missing]
+
+    invited = request(api, "POST", path, body={"type": "members", "account_ids": [uppercase]})
+    check_response(contract, invited, INVITES, status=201)
+    assert invited.json()["invites"][0]["account_id"] == canonical

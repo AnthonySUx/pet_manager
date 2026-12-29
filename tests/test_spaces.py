@@ -512,3 +512,14 @@ def test_personal_unique_constraint_and_generated_owner(api, migrated_database):
     with pytest.raises(IntegrityError), migrated_database.begin() as connection:
         connection.execute(Space.__table__.insert().values(**values))
     assert personal["kind"] == "personal"
+
+
+def test_remove_member_idempotency_key_still_requires_lowercase(api, migrated_database):
+    home = create(api)["id"]
+    member = join(migrated_database, home, 2, "Mei")
+    path = f"/api/spaces/{home}/members/{member}"
+    confirmation = token(home, member)
+    key = "abcdef00-1234-4567-89ab-cdef01234567"
+    error(request(api, "DELETE", path, confirmation=confirmation, key=key.upper()), 422, "idempotency_key_invalid")
+    assert data(migrated_database, Member, Member.id == member)[0].account_id == 2
+    assert request(api, "DELETE", path, confirmation=confirmation, key=key).status_code == 204

@@ -17,12 +17,14 @@ from pet_manager.api.account_client import AccountService
 from pet_manager.api.account_config import AccountConfig
 from pet_manager.api.account_sync import AccountSync
 from pet_manager.api.activity import router as activity_router
+from pet_manager.api.auth import prune_expired_sessions
 from pet_manager.api.db import database_engine, load_local_env, require_database_url
 from pet_manager.api.errors import (
     APIError,
     api_error_handler,
     http_error_handler,
     request_validation_error_handler,
+    sanitized_stack,
     unexpected_error_handler,
 )
 from pet_manager.api.household_openapi import configure_household_openapi
@@ -39,20 +41,29 @@ from pet_manager.api.trash import router as trash_router
 logger = logging.getLogger(__name__)
 
 
-def _prune_expired(engine: Engine) -> None:
-    for job in (prune_receipts, purge_trash):
+class _PathOnlyAccessLog(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        # Uvicorn passes the request target as the third argument to AccessFormatter.
+        if isinstance(record.args, tuple) and len(record.args) == 5:
+            address, method, target, version, status = record.args
+            record.args = (address, method, target.partition("?")[0], version, status)
+        return True
+
+
+def _prune_expired(engine: Engine, clock=utcnow) -> None:
+    for job, args in ((prune_receipts, ()), (purge_trash, ()), (prune_expired_sessions, (clock,))):
         try:
-            job(engine)
-        except Exception:
-            logger.error("Maintenance job %s failed", job.__name__)
+            job(engine, *args)
+        except Exception as exc:
+            logger.error("Maintenance job %s failed: %s%s", job.__name__, type(exc).__name__, sanitized_stack(exc))
 
 
-async def _prune_periodically(engine: Engine, stop: asyncio.Event) -> None:
+async def _prune_periodically(engine: Engine, stop: asyncio.Event, clock=utcnow) -> None:
     while not stop.is_set():
         try:
             await asyncio.wait_for(stop.wait(), timeout=3600)
         except TimeoutError:
-            await run_in_threadpool(_prune_expired, engine)
+            await run_in_threadpool(_prune_expired, engine, clock)
 
 
 def create_app(
@@ -71,11 +82,11 @@ def create_app(
         app.state.clock = clock
         active_engine = engine if engine is not None else database_engine(require_database_url())
         access_log = logging.getLogger("uvicorn.access")
-        was_disabled = access_log.disabled
-        access_log.disabled = True
+        path_only = _PathOnlyAccessLog()
+        access_log.addFilter(path_only)
         try:
             await run_in_threadpool(check_schema_current, active_engine)
-            await run_in_threadpool(_prune_expired, active_engine)
+            await run_in_threadpool(_prune_expired, active_engine, clock)
             app.state.engine = active_engine
             # Transport logs can contain upstream headers or reason phrases.
             logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -95,7 +106,7 @@ def create_app(
                 tasks = []
                 if run_jobs:
                     tasks = [
-                        asyncio.create_task(_prune_periodically(active_engine, stop)),
+                        asyncio.create_task(_prune_periodically(active_engine, stop, clock)),
                         asyncio.create_task(sync.hints_forever()),
                         asyncio.create_task(sync.poll_forever(stop)),
                         asyncio.create_task(sync.cleanup_forever(stop)),
@@ -108,7 +119,7 @@ def create_app(
                         task.cancel()
                     await asyncio.gather(*tasks, return_exceptions=True)
         finally:
-            access_log.disabled = was_disabled
+            access_log.removeFilter(path_only)
             if engine is None:
                 await run_in_threadpool(active_engine.dispose)
 
