@@ -199,6 +199,17 @@ def _business_routes(app):
 
 def test_every_business_route_has_an_explicit_space_policy(app):
     expected = {
+        ("GET", "/api/auth/config"): "public deployment discovery",
+        ("POST", "/api/auth/session"): "redeemed login identity",
+        ("DELETE", "/api/auth/session"): "current local session",
+        ("GET", "/api/auth/sessions"): "own active devices",
+        ("DELETE", "/api/auth/sessions/{session_id}"): "own session only",
+        ("POST", "/api/auth/sessions/revoke-others"): "own other sessions",
+        ("GET", "/api/account"): "own local profile",
+        ("PATCH", "/api/account"): "own locked local account",
+        ("GET", "/api/health/account-sync"): "public freshness status",
+        ("POST", "/api/internal/account-changed"): "authorized status hint",
+
         ("GET", "/api/spaces"): "own memberships across spaces",
         ("POST", "/api/spaces"): "create for signed-in account",
         ("GET", "/api/spaces/import-candidates"): "own Stock Manager households and invitation status",

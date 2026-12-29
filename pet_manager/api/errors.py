@@ -48,5 +48,5 @@ async def request_validation_error_handler(_request: Request, exc: RequestValida
 
 
 async def unexpected_error_handler(request: Request, exc: Exception):
-    logger.error("Unexpected error while handling %s", request.method, exc_info=exc)
+    logger.error("Unexpected %s while handling %s", type(exc).__name__, request.method)
     return _error_response(500, "internal_error", {}, "Internal server error")

@@ -16,9 +16,9 @@ cp .env.example .env
 
 Replace both password placeholders in `.env`. Use the same application password in `MYSQL_PASSWORD` and `DATABASE_URL`. Percent-encode reserved characters in the URL. Compose binds MySQL 8.4 to `127.0.0.1:3308`. Its named volume keeps data and credentials between runs.
 
-Set `STOCK_MANAGER_URL` to the Stock Manager base URL. Use `http://127.0.0.1:8000` when both APIs run on the host. In Docker, use a URL reachable from the API container. The URL must use HTTP or HTTPS and exclude credentials, query parameters and fragments. Pet Manager requires the setting to start. The public `/health` endpoint does not contact Stock Manager.
+Set `ACCOUNT_SERVICE_URL`, `ACCOUNT_SERVICE_ID`, and `ACCOUNT_SERVICE_KEY`. The URL must be HTTP(S) without credentials, a query or a fragment. Use the account service UUID and the key assigned to Pet Manager. `ACCOUNT_NOTIFY_KEYS` accepts one notification key or two comma-separated keys during rotation.
 
-Set `STOCK_MANAGER_CONFIRMATION_KEY` to the same value as `PET_MANAGER_CONFIRMATION_KEY` in Stock Manager. Use a separate secret of at least 32 bytes. Replace the placeholder before starting. The key verifies member-removal confirmations and belongs only on the two backends. Changing the key invalidates unused invitation codes.
+Set a dedicated `INVITE_CODE_SECRET`. Changing it invalidates unused invitation codes. All keys must be distinct and at least 32 bytes. Set both `STOCK_MANAGER_URL` and `STOCK_MANAGER_SERVICE_KEY` to enable imports. Use one of Stock Manager's `PET_MANAGER_SERVICE_KEYS`, or leave both settings empty to leave imports disabled. Startup does not check whether an upstream service is available.
 
 ```sh
 docker compose up --wait mysql
@@ -34,9 +34,11 @@ curl --fail http://127.0.0.1:8001/health
 
 To use SQLite for local development, set `DATABASE_URL=sqlite:///./pet_manager.db` in `.env` and run the migration and API commands above. The API requires a database URL and the latest migration. Set `API_DOCS_ENABLED=true` in `.env` and restart to enable `/docs`, `/redoc`, and `/openapi.json`.
 
-Nightly account cleanup is disabled when `STOCK_MANAGER_SERVICE_KEY` is empty. To enable it, use the same service key as Stock Manager's `PET_MANAGER_SERVICE_KEY` and a `STOCK_MANAGER_URL` that can reach its internal endpoint. The service key must be at least 32 bytes and differ from the confirmation key.
+Status sync starts in the background and runs every 60 seconds. `/api/health/account-sync` returns 503 after 10 minutes without a complete sync. Container health checks use the independent `/health` endpoint.
 
-Cleanup first runs at the next 19:00 UTC. It requires two successive valid nightly observations of absence at least 20 hours apart. A valid report of existence clears the pending confirmation. A failed batch, all accounts missing, or more than three missing accounts that exceed 20% of the queried accounts leaves data and confirmations untouched.
+Cleanup runs daily at 19:00 UTC. A deletion must have been observed locally for more than 20 hours and freshly confirmed. Cleanup stops if a batch fails, or if more than three confirmations exceed 20% of local accounts. Migrating to local accounts requires that the old database has no spaces, members, invitations or write receipts. If the preflight finds existing data, keep that database and use a fresh one.
+
+Before restoring an account service backup, run `python -m pet_manager.admin deleted-subjects` to export deleted UUIDs.
 
 ## Run tests
 

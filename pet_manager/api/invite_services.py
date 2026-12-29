@@ -97,12 +97,12 @@ def pending(now):
     return Invitation.expires_at.is_(None) | (Invitation.expires_at > now)
 
 
-def invite_view(invitation, inviter, *, code=None) -> dict:
+def invite_view(invitation, inviter, *, code=None, subject=None) -> dict:
     return {
         "id": invitation.id,
         "type": "member" if invitation.account_id is not None else "code",
         "status": "pending",
-        "account_id": invitation.account_id,
+        "account_id": subject,
         "name": invitation.name,
         "color": invitation.color,
         "code": code,
@@ -135,33 +135,34 @@ def mint_code(db, actor, key):
     raise RuntimeError("Could not generate a unique invitation code")
 
 
-def issue_member_invites(db, actor, account_ids, stock_members, members):
+def issue_member_invites(db, actor, subjects, stock_members, members, recipients):
     joined = {member.account_id for member in members}
-    invalid = [account_id for account_id in account_ids if account_id not in stock_members or account_id in joined]
+    invalid = [subject for subject in subjects if subject not in recipients or recipients[subject] in joined]
     if invalid:
         raise APIError(422, "invite_target_invalid", "Some accounts cannot be invited", account_ids=invalid)
 
     existing = {
         invite.account_id: invite
-        for invite in db.scalars(select(Invitation).where(Invitation.account_id.in_(account_ids)))
+        for invite in db.scalars(select(Invitation).where(Invitation.account_id.in_(recipients.values())))
     }
     member_by_id = {member.id: member for member in members}
     created = []
     invitations = []
-    for account_id in account_ids:
+    for subject in subjects:
+        account_id = recipients[subject]
         if account_id in existing:
             invitation = existing[account_id]
             inviter = member_by_id.get(invitation.invited_by_member_id)
         else:
             inviter = actor
-            source = stock_members[account_id]
+            source = stock_members[subject]
             invitation = Invitation(
                 invited_by_member_id=actor.id, account_id=account_id, name=source.name, color=source.color,
             )
             db.add(invitation)
             db.flush()
             created.append(source.name)
-        invitations.append(invite_view(invitation, inviter))
+        invitations.append(invite_view(invitation, inviter, subject=subject))
     if created:
         spaces.record(db, actor, "space.invite_create", changes={"type": "member", "names": created})
     return invitations

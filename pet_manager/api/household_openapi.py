@@ -24,7 +24,6 @@ _ERRORS = {
     "404": "Space or record not found",
     "409": "An applied write has no stored response",
     "422": "Invalid input",
-    "503": "Account service unavailable",
 }
 _OPERATIONS = {
     ("/api/household-settings", "get"): (_SPACE,),

@@ -28,7 +28,7 @@ Pet Manager is an iPhone app for households with cats, and the sister app of [St
 - **Daily records**: Play, poop and pee, vomiting, water changes, weight and outings, plus a short daily memo. Photos can be added to all of them.
 - **Health plan**: Reminders and records for medicine, deworming, vaccines, checkups and routine care, with protection against double doses.
 - **Reports**: Made automatically every week and month, with a PDF to export for the vet.
-- **Family**: Uses the same account as Stock Manager. Import a household you already have, or create a new one.
+- **Family**: Pet Manager shares an identity with Stock Manager through the account service and issues its own login token. Import an existing household or create a new one.
 
 The first version supports cats only. The app does not diagnose or suggest doses, and its health alerts do not replace a vet.
 

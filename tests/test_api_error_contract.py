@@ -73,8 +73,8 @@ def test_unexpected_error_is_logged_without_leaking_details(app, client, caplog)
     assert response.status_code == 500
     assert response.json() == {"code": "internal_error", "params": {}, "detail": "Internal server error"}
     assert "private database diagnostic" not in response.text
-    assert "RuntimeError: private database diagnostic" in caplog.text
-    assert "Traceback" in caplog.text
+    assert "RuntimeError" in caplog.text
+    assert "private database diagnostic" not in caplog.text
 
 
 @pytest.mark.parametrize("enabled", [False, True])

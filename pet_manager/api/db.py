@@ -64,3 +64,10 @@ def _enable_sqlite_foreign_keys(connection, record) -> None:
 def get_session(request: Request) -> Iterator[Session]:
     with SpaceSession(request.app.state.engine, autoflush=False) as db:
         yield db
+
+
+
+def begin_write(db: Session) -> None:
+    if db.get_bind().dialect.name == "sqlite" and not db.in_transaction():
+        # SQLite cannot upgrade a busy read snapshot into a write transaction.
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")

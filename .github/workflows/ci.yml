@@ -31,13 +31,17 @@ jobs:
       - name: Verify container health against a temporary database
         run: |
           trap 'docker logs pet-manager-api-ci; docker rm -f pet-manager-api-ci' EXIT
-          docker run --detach --name pet-manager-api-ci --publish 127.0.0.1:8001:8001 \
+          docker run --detach --name pet-manager-api-ci --publish 127.0.0.1::8001 \
             --env DATABASE_URL=sqlite:////tmp/pet-manager-ci.db \
-            --env STOCK_MANAGER_CONFIRMATION_KEY=disposable-ci-confirmation-key-for-smoke-testing \
-            --env STOCK_MANAGER_URL=http://127.0.0.1:8000 pet-manager-api:ci \
+            --env ACCOUNT_SERVICE_URL=http://127.0.0.1:9876 \
+            --env ACCOUNT_SERVICE_ID=7ca50479-8f0f-4630-a662-60010ec87bf3 \
+            --env ACCOUNT_SERVICE_KEY=disposable-ci-account-service-key-for-health \
+            --env ACCOUNT_NOTIFY_KEYS=disposable-ci-account-notify-key-for-health \
+            --env INVITE_CODE_SECRET=disposable-ci-invitation-code-key-for-health pet-manager-api:ci \
             sh -ec 'alembic upgrade head && exec uvicorn pet_manager.api.main:create_app --factory --host 0.0.0.0 --port 8001'
+          port=$(docker port pet-manager-api-ci 8001/tcp | cut -d: -f2)
           status=$(curl --silent --show-error --fail --retry 10 --retry-all-errors \
-            --retry-max-time 30 --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8001/health)
+            --retry-max-time 30 --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:$port/health")
           test "$status" = 200
 
   mysql:

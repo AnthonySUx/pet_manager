@@ -1,6 +1,8 @@
 """Personal spaces, households and their members."""
 
+from dataclasses import dataclass
 from datetime import datetime, timezone
+from uuid import UUID
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, Request, Response
@@ -8,10 +10,12 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import aliased
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from pet_manager.api import space_services as service
+from pet_manager.api import auth
+from pet_manager.api.account_client import Credential, confirmation_invalid
 from pet_manager.api.auth import AccountIdentity, require_account
-from pet_manager.api.confirmation import verify_confirmation
 from pet_manager.api.db import get_session
 from pet_manager.api.errors import APIError
 from pet_manager.api.idempotency import WriteRoute, retryable
@@ -22,7 +26,8 @@ router = APIRouter(route_class=WriteRoute)
 Account = Annotated[AccountIdentity, Depends(require_account)]
 DB = Annotated[Session, Depends(get_session)]
 SpaceHeader = Annotated[str | None, Header(alias="X-Space-Id")]
-ConfirmationHeader = Annotated[str, Header(alias="X-Action-Confirmation")]
+ConfirmationHeader = Annotated[Credential, Header(alias="X-Action-Confirmation")]
+RemovalKey = Annotated[str, Header(alias="Idempotency-Key")]
 SpaceName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 MemberName = Annotated[str, StringConstraints(
     strip_whitespace=True, min_length=1, max_length=service.MEMBER_NAME_LENGTH,
@@ -169,21 +174,72 @@ def leave_space(space_id: str, body: LeaveSpace, account: Account, db: DB):
     return Response(status_code=204)
 
 
+@dataclass(frozen=True)
+class PreparedRemoval:
+    version: int | None = None
+    error: APIError | None = None
+
+
+def _removal_members(db, space, account_id, member_id):
+    members = service.read_members(db, active_only=True)
+    actor = service.actor_for(members, account_id)
+    return actor, service.removal_target(space, actor, members, member_id)
+
+
+def _preflight_removal(db, space_id, member_id, account_id):
+    try:
+        space = db.get(Space, space_id)
+        if space is None:
+            raise service.space_not_found()
+        with use_space(db, space.id):
+            _removal_members(db, space, account_id, member_id)
+    finally:
+        db.rollback()
+
+
+def _observe_confirmation_version(db, version):
+    account, _ = auth.lock_authenticated(db)
+    if version > account.session_version:
+        account.session_version = version
+    db.commit()
+
+
+async def _prepare_removal(
+    space_id: str, member_id: str, account: Account, db: DB, request: Request,
+    confirmation: ConfirmationHeader, idempotency_key: RemovalKey,
+) -> PreparedRemoval:
+    try:
+        if str(UUID(idempotency_key)) != idempotency_key:
+            raise ValueError
+    except ValueError:
+        raise APIError(422, "idempotency_key_invalid", "Idempotency-Key must be a UUID") from None
+    try:
+        target_space, target_member = _space_id(space_id), service.parse_id(member_id)
+        await run_in_threadpool(_preflight_removal, db, target_space, target_member, account.id)
+        result = await request.app.state.account_service.redeem_confirmation(
+            confirmation, idempotency_key, account.subject, target_space, target_member,
+        )
+    except APIError as error:
+        # The local receipt can still authorize an exact replay while upstream is unavailable.
+        return PreparedRemoval(error=error)
+    await run_in_threadpool(_observe_confirmation_version, db, result.session_version)
+    return PreparedRemoval(version=result.session_version)
+
+
 @router.delete("/spaces/{space_id}/members/{member_id}", status_code=204)
 @retryable
 def remove_member(
-    space_id: str, member_id: str, account: Account, db: DB, request: Request,
-    confirmation: ConfirmationHeader,
+    space_id: str, member_id: str, account: Account, db: DB,
+    prepared: Annotated[PreparedRemoval, Depends(_prepare_removal)],
 ):
+    current, _ = auth.lock_authenticated(db)
     space = service.lock_space(db, _space_id(space_id))
     with use_space(db, space.id):
-        members = service.read_members(db, active_only=True)
-        actor = service.actor_for(members, account.id)
-        target = service.removal_target(space, actor, members, service.parse_id(member_id))
-        verify_confirmation(
-            confirmation, request.app.state.confirmation_key,
-            account_id=account.id, space_id=space.id, member_id=target.id,
-        )
+        actor, target = _removal_members(db, space, account.id, service.parse_id(member_id))
+        if prepared.error is not None:
+            raise prepared.error
+        if prepared.version < current.session_version:
+            raise confirmation_invalid()
         service.archive(db, target)
         service.record(db, actor, "space.remove", changes={"member_id": target.id})
         db.commit()

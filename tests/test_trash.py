@@ -97,7 +97,7 @@ def test_trash_without_registered_kinds(api):
         error(restore(api, space_id, 1), 404, "trash_not_found")
         error(request(api, "GET", "/api/trash", who="b", space=space_id), 404, "space_not_found")
         error(restore(api, space_id, 1, who="b"), 404, "space_not_found")
-        for who, code, status in [(None, "session_invalid", 401), ("x", "account_service_unavailable", 503)]:
+        for who, code, status in [(None, "session_invalid", 401), ("x", "session_invalid", 401)]:
             error(request(api, "GET", "/api/trash", who=who, space=space_id), status, code)
             error(restore(api, space_id, 1, who=who), status, code)
     error(request(api, "GET", "/api/trash"), 422, "space_required")

@@ -1,4 +1,8 @@
 import os
+from datetime import datetime
+from uuid import UUID
+
+import httpx
 
 import pytest
 from alembic import command
@@ -8,8 +12,25 @@ from sqlalchemy.engine import make_url
 
 from pet_manager.api import db
 from pet_manager.api.main import create_app
-from pet_manager.api.models import Base
+from pet_manager.api.models import Account, Base
 from pet_manager.api.schema_version import alembic_config
+
+
+SERVICE_ID = str(UUID(int=860))
+ACCOUNT_KEY = "account-test-service-secret-with-length"
+NOTIFY_KEYS = ("account-test-notification-key-original", "account-test-notification-key-replacement")
+INVITE_KEY = "invite-test-secret-only-for-unit-tests"
+STOCK_KEY = "stock-import-service-secret-for-tests"
+
+
+def subject(number):
+    return str(UUID(int=number))
+
+
+def seed_account(connection, number, **fields):
+    connection.execute(Account.__table__.insert().values(
+        {"id": number, "subject": subject(number), "created_at": datetime(2026, 1, 1), **fields},
+    ))
 
 
 @pytest.fixture(autouse=True)
@@ -17,9 +38,21 @@ def isolate_environment(monkeypatch):
     monkeypatch.setattr(db, "load_dotenv", lambda *args: False)
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.delenv("API_DOCS_ENABLED", raising=False)
-    monkeypatch.delenv("STOCK_MANAGER_SERVICE_KEY", raising=False)
-    monkeypatch.setenv("STOCK_MANAGER_URL", "http://stock-manager.test")
-    monkeypatch.setenv("STOCK_MANAGER_CONFIRMATION_KEY", "disposable-confirmation-key-for-tests")
+    for name, value in {
+        "ACCOUNT_SERVICE_URL": "https://account.test",
+        "ACCOUNT_SERVICE_ID": SERVICE_ID,
+        "ACCOUNT_SERVICE_KEY": ACCOUNT_KEY,
+        "ACCOUNT_NOTIFY_KEYS": ",".join(NOTIFY_KEYS),
+        "INVITE_CODE_SECRET": INVITE_KEY,
+        "STOCK_MANAGER_URL": "https://stock-manager.test",
+        "STOCK_MANAGER_SERVICE_KEY": STOCK_KEY,
+    }.items():
+        monkeypatch.setenv(name, value)
+
+    async def deny_network(self, request):
+        raise httpx.ConnectError("External transport disabled in tests")
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", deny_network)
 
 
 def pytest_sessionstart():
@@ -53,7 +86,7 @@ def pytest_sessionstart():
 def database(request, tmp_path):
     url = os.environ.get("TEST_DATABASE_URL")
     if not url:
-        url = f"sqlite:///{tmp_path / 'concurrent.db'}" if getattr(request, "param", None) else "sqlite://"
+        url = f"sqlite:///{tmp_path / 'test.db'}"
     engine = db.database_engine(url)
     try:
         yield engine
@@ -70,7 +103,13 @@ def migrate(database):
             operation(config, target)
 
     yield run
-    run(command.downgrade, "base")
+    if database.dialect.name == "mysql":
+        with database.begin() as connection:
+            tables = set(inspect(connection).get_table_names())
+            for table in reversed(Base.metadata.sorted_tables):
+                if table.name in tables:
+                    connection.execute(table.delete())
+        run(command.downgrade, "base")
 
 
 @pytest.fixture
@@ -81,7 +120,7 @@ def migrated_database(database, migrate):
 
 @pytest.fixture
 def app(migrated_database):
-    return create_app(engine=migrated_database)
+    return create_app(engine=migrated_database, run_jobs=False)
 
 
 @pytest.fixture

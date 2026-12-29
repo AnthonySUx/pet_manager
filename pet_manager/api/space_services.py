@@ -1,13 +1,11 @@
 """Space writes and membership rules."""
 
 from itertools import count
-from sqlite3 import SQLITE_CONSTRAINT_UNIQUE
 from unicodedata import normalize
 from uuid import uuid4
 from zoneinfo import available_timezones, reset_tzpath
 
 from sqlalchemy import delete, select, update
-from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from pet_manager.api.errors import APIError
@@ -17,7 +15,6 @@ from pet_manager.api.space_scope import current_space, use_space
 MAX_ID = 2**31 - 1
 MEMBER_NAME_LENGTH = 30
 DEFAULT_COLOR = "#007AFF"
-_BOOTSTRAP_ATTEMPTS = 4
 
 # Bundle the same IANA names on every host.
 reset_tzpath(())
@@ -141,38 +138,6 @@ def create_space(
             record(db, member, "space.create" if source_space_id is None else "space.import")
         db.flush()
         return space, member.id
-
-
-def _bootstrap_retry(db: Session, error: IntegrityError | OperationalError) -> bool:
-    original = error.orig
-    if db.get_bind().dialect.name == "mysql":
-        code = original.args[:1]
-        return code == (1213,) or (
-            code == (1062,) and "uq_spaces_personal_owner_id" in str(original)
-        )
-    return (
-        getattr(original, "sqlite_errorcode", None) == SQLITE_CONSTRAINT_UNIQUE
-        and "spaces.personal_owner_id" in str(original)
-    )
-
-
-def ensure_personal_space(db: Session, account_id: int, account_name: str) -> None:
-    for attempt in range(_BOOTSTRAP_ATTEMPTS):
-        try:
-            owner = select(Space.id).where(Space.personal_owner_id == account_id)
-            if db.scalar(owner) is None:
-                create_space(
-                    db, account_id=account_id, account_name=account_name, kind="personal",
-                    name=account_name.strip()[:100].rstrip(), timezone=None,
-                )
-            # The receipt claim and subsequent reads must start in a new transaction.
-            db.commit()
-            return
-        except (IntegrityError, OperationalError) as error:
-            retry = _bootstrap_retry(db, error)
-            db.rollback()
-            if not retry or attempt + 1 == _BOOTSTRAP_ATTEMPTS:
-                raise
 
 
 def require_shared(space: Space) -> None:

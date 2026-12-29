@@ -12,10 +12,11 @@ from starlette.exceptions import HTTPException
 from starlette.concurrency import run_in_threadpool
 
 from pet_manager import __version__
-from pet_manager.api.account_cleanup_job import nightly_account_cleanup, service_key
+from pet_manager.api import accounts
+from pet_manager.api.account_client import AccountService
+from pet_manager.api.account_config import AccountConfig
+from pet_manager.api.account_sync import AccountSync
 from pet_manager.api.activity import router as activity_router
-from pet_manager.api.auth import AccountService, stock_manager_account_url
-from pet_manager.api.confirmation import confirmation_key
 from pet_manager.api.db import database_engine, load_local_env, require_database_url
 from pet_manager.api.errors import (
     APIError,
@@ -29,6 +30,8 @@ from pet_manager.api.household_settings import router as household_settings_rout
 from pet_manager.api.idempotency import prune_receipts
 from pet_manager.api.invitations import router as invitations_router
 from pet_manager.api.schema_version import check_schema_current
+from pet_manager.api.models import utcnow
+from pet_manager.api.stock_households import HouseholdClient
 from pet_manager.api.spaces import router as spaces_router
 from pet_manager.api.trash import purge_trash
 from pet_manager.api.trash import router as trash_router
@@ -41,7 +44,7 @@ def _prune_expired(engine: Engine) -> None:
         try:
             job(engine)
         except Exception:
-            logger.exception("Maintenance job %s failed", job.__name__)
+            logger.error("Maintenance job %s failed", job.__name__)
 
 
 async def _prune_periodically(engine: Engine, stop: asyncio.Event) -> None:
@@ -52,7 +55,10 @@ async def _prune_periodically(engine: Engine, stop: asyncio.Event) -> None:
             await run_in_threadpool(_prune_expired, engine)
 
 
-def create_app(*, engine: Engine | None = None, docs_enabled: bool | None = None) -> FastAPI:
+def create_app(
+    *, engine: Engine | None = None, docs_enabled: bool | None = None, clock=utcnow,
+    transport: httpx.AsyncBaseTransport | None = None, run_jobs: bool = True,
+) -> FastAPI:
     if engine is None:
         load_local_env()
     if docs_enabled is None:
@@ -60,10 +66,13 @@ def create_app(*, engine: Engine | None = None, docs_enabled: bool | None = None
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        endpoint = stock_manager_account_url()
-        app.state.confirmation_key = confirmation_key()
-        cleanup_key = service_key(app.state.confirmation_key)
+        config = AccountConfig.from_env()
+        app.state.account_config = config
+        app.state.clock = clock
         active_engine = engine if engine is not None else database_engine(require_database_url())
+        access_log = logging.getLogger("uvicorn.access")
+        was_disabled = access_log.disabled
+        access_log.disabled = True
         try:
             await run_in_threadpool(check_schema_current, active_engine)
             await run_in_threadpool(_prune_expired, active_engine)
@@ -72,24 +81,34 @@ def create_app(*, engine: Engine | None = None, docs_enabled: bool | None = None
             logging.getLogger("httpx").setLevel(logging.WARNING)
             logging.getLogger("httpcore").setLevel(logging.WARNING)
             async with httpx.AsyncClient(
-                timeout=httpx.Timeout(5, connect=2),
+                timeout=httpx.Timeout(5, connect=2), transport=transport,
                 follow_redirects=False,
                 trust_env=False,
                 cookies=CookieJar(policy=DefaultCookiePolicy(allowed_domains=())),
             ) as client:
-                app.state.account_service = AccountService(client, endpoint)
+                service = AccountService(client, config.url, config.service_id, config.key)
+                app.state.account_service = service
+                app.state.stock_households = HouseholdClient(client, config.stock_url, config.stock_key)
+                sync = AccountSync(active_engine, service, clock)
+                app.state.account_sync = sync
                 stop = asyncio.Event()
-                tasks = [asyncio.create_task(_prune_periodically(active_engine, stop))]
-                if cleanup_key is not None:
-                    tasks.append(asyncio.create_task(
-                        nightly_account_cleanup(active_engine, app.state.account_service, cleanup_key, stop),
-                    ))
+                tasks = []
+                if run_jobs:
+                    tasks = [
+                        asyncio.create_task(_prune_periodically(active_engine, stop)),
+                        asyncio.create_task(sync.hints_forever()),
+                        asyncio.create_task(sync.poll_forever(stop)),
+                        asyncio.create_task(sync.cleanup_forever(stop)),
+                    ]
                 try:
                     yield
                 finally:
                     stop.set()
-                    await asyncio.gather(*tasks)
+                    for task in tasks:
+                        task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
         finally:
+            access_log.disabled = was_disabled
             if engine is None:
                 await run_in_threadpool(active_engine.dispose)
 
@@ -104,8 +123,16 @@ def create_app(*, engine: Engine | None = None, docs_enabled: bool | None = None
     app.add_exception_handler(APIError, api_error_handler)
     app.add_exception_handler(HTTPException, http_error_handler)
     app.add_exception_handler(RequestValidationError, request_validation_error_handler)
-    app.add_exception_handler(Exception, unexpected_error_handler)
 
+    @app.middleware("http")
+    async def sanitize_unexpected_errors(request, call_next):
+        try:
+            return await call_next(request)
+        except Exception as exc:
+            return await unexpected_error_handler(request, exc)
+
+    app.include_router(accounts.router, prefix="/api")
+    app.include_router(accounts.internal_router, prefix="/api")
     app.include_router(spaces_router, prefix="/api")
     app.include_router(invitations_router, prefix="/api")
     app.include_router(household_settings_router, prefix="/api")

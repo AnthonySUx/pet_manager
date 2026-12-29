@@ -6,15 +6,19 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
-from sqlalchemy import and_, false, literal, select, update
+from sqlalchemy import and_, literal, select
 from sqlalchemy.orm import aliased
 from starlette.concurrency import run_in_threadpool
 
+from pet_manager.api import auth
 from pet_manager.api import invite_services as service
+from pet_manager.api.account_client import Subject
+from pet_manager.api.accounts import get_or_insert_account
+from pet_manager.api.db import begin_write
 from pet_manager.api import space_services as spaces
 from pet_manager.api.errors import APIError
 from pet_manager.api.idempotency import WriteRoute, retryable, retry_transaction
-from pet_manager.api.models import Invitation, Member, Space, utcnow
+from pet_manager.api.models import Account as LocalAccount, DeletedSubject, Invitation, Member, Space, utcnow
 from pet_manager.api.space_scope import use_space
 from pet_manager.api.spaces import Account, DB, Color, MemberName, SpaceName, SpaceResponse, _space_id
 from pet_manager.api.stock_households import PositiveID, StockHouseholds, StockMember, StockSpace
@@ -22,13 +26,14 @@ from pet_manager.api.stock_households import PositiveID, StockHouseholds, StockM
 router = APIRouter(route_class=WriteRoute)
 
 
-def _distinct(ids: list[int]) -> list[int]:
+def _distinct(ids):
     if len(set(ids)) != len(ids):
         raise ValueError("Duplicate identifiers")
     return ids
 
 
 IDList = Annotated[list[PositiveID], Field(min_length=1, max_length=50), AfterValidator(_distinct)]
+SubjectList = Annotated[list[Subject], Field(min_length=1, max_length=50), AfterValidator(_distinct)]
 
 
 class ImportRequest(BaseModel):
@@ -40,7 +45,7 @@ class MembersRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     type: Literal["members"]
-    account_ids: IDList
+    account_ids: SubjectList
 
 
 class CodeRequest(BaseModel):
@@ -78,7 +83,7 @@ class ImportResponse(BaseModel):
 
 
 class InviteCandidate(BaseModel):
-    account_id: int
+    account_id: Subject
     name: MemberName
     color: Color
     invite_id: int | None
@@ -93,7 +98,7 @@ class Invite(BaseModel):
     id: int
     type: Literal["member", "code"]
     status: Literal["pending"]
-    account_id: int | None
+    account_id: Subject | None
     name: str | None
     color: str | None
     code: str | None
@@ -155,9 +160,6 @@ async def import_candidates(request: Request, account: Account, db: DB):
 @retryable
 def import_spaces(prepared: Annotated[PreparedImport, Depends(_prepare_import)], account: Account, db: DB):
     spaces.validate_timezone(prepared.body.timezone)
-    if prepared.sources and db.get_bind().dialect.name == "sqlite":
-        # A savepoint cannot be the outermost SQLite transaction when no receipt was claimed.
-        db.execute(update(Space).where(false()).values(id=Space.id))
     results = {}
     for source_id, (stock, sender) in sorted(prepared.sources.items()):
         status, space, opened_by = service.import_one(db, account, stock, sender, prepared.body.timezone)
@@ -211,9 +213,17 @@ def _invite_candidates(db, account_id, space_id, stock_members):
         if account_id not in active:
             raise spaces.space_not_found()
         pending = {who: invite_id for who, invite_id in rows if invite_id is not None}
+        local = {
+            row.subject: row for row in db.scalars(select(LocalAccount).where(LocalAccount.subject.in_(stock_members)))
+        }
+        deleted = set(db.scalars(select(DeletedSubject.subject).where(DeletedSubject.subject.in_(stock_members))))
         return [
-            InviteCandidate(account_id=who, name=member.name, color=member.color, invite_id=pending.get(who))
-            for who, member in stock_members.items() if who not in active
+            InviteCandidate(account_id=subject, name=member.name, color=member.color,
+                            invite_id=pending.get(row.id) if row is not None else None)
+            for subject, member in stock_members.items()
+            if subject not in deleted and (
+                (row := local.get(subject)) is None or (row.state == "active" and row.id not in active)
+            )
         ]
 
 
@@ -229,23 +239,25 @@ def list_invites(space_id: str, account: Account, db: DB):
     with use_space(db, _space_id(space_id)):
         inviter = aliased(Member)
         statement = (
-            select(Invitation, inviter).select_from(Member)
+            select(Invitation, inviter, LocalAccount.subject).select_from(Member)
             .outerjoin(Invitation, and_(Invitation.space_id == Member.space_id, service.pending(utcnow())))
             .outerjoin(inviter, inviter.id == Invitation.invited_by_member_id)
+            .outerjoin(LocalAccount, LocalAccount.id == Invitation.account_id)
             .where(Member.account_id == account.id, Member.archived_at.is_(None))
             .order_by(Invitation.created_at.desc(), Invitation.id.desc())
         )
         rows = db.execute(statement).all()
         if not rows:
             raise spaces.space_not_found()
-        return [service.invite_view(invite, inviter) for invite, inviter in rows if invite is not None]
+        return [service.invite_view(invite, inviter, subject=subject)
+                for invite, inviter, subject in rows if invite is not None]
 
 
 @dataclass(frozen=True)
 class PreparedInvite:
     space_id: int
     body: InviteRequest
-    stock_members: dict[int, StockMember] | None
+    stock_members: dict[str, StockMember] | None
     key: bytes
 
 
@@ -253,17 +265,41 @@ async def _prepare_invite(
     space_id: str, body: InviteRequest, request: Request, account: Account, db: DB,
 ) -> PreparedInvite:
     target = _space_id(space_id)
-    key = service.code_key(request.app.state.confirmation_key)
+    key = service.code_key(request.app.state.account_config.invite_key)
     stock_members = None
     if isinstance(body, MembersRequest):
         stock_members = await _read_source(request, db, account, target, posting=True)
     return PreparedInvite(target, body, stock_members, key)
 
 
+def _lock_invitation_accounts(db, actor, targets, stock_members):
+    begin_write(db)
+    subjects = set(targets) & stock_members.keys()
+    known = dict(db.execute(select(LocalAccount.subject, LocalAccount.id).where(
+        LocalAccount.subject.in_(subjects),
+    )).all())
+    locked = {}
+    for local_id in sorted({actor.id, *known.values()}):
+        locked[local_id] = auth.lock_account(db, local_id)
+    auth.lock_authenticated(db)
+    active = {}
+    for subject in sorted(subjects):
+        row = locked[known[subject]] if subject in known else get_or_insert_account(
+            db, subject, db.info["authenticated_session"][2](),
+        )
+        if row is not None and row.state == "active":
+            active[subject] = row.id
+    return active
+
+
 @router.post("/spaces/{space_id}/invites", response_model=InviteResponse, status_code=201)
 @retry_transaction
 def create_invites(prepared: Annotated[PreparedInvite, Depends(_prepare_invite)], account: Account,
                    db: DB, response: Response):
+    if isinstance(prepared.body, MembersRequest):
+        recipients = _lock_invitation_accounts(db, account, prepared.body.account_ids, prepared.stock_members)
+    else:
+        auth.lock_authenticated(db)
     space = spaces.lock_space(db, prepared.space_id)
     with use_space(db, space.id):
         members = spaces.read_members(db)
@@ -274,7 +310,7 @@ def create_invites(prepared: Annotated[PreparedInvite, Depends(_prepare_invite)]
             response.headers["Cache-Control"] = "no-store"
         else:
             invites = service.issue_member_invites(db, actor, prepared.body.account_ids,
-                                                    prepared.stock_members, members)
+                                                    prepared.stock_members, members, recipients)
         db.commit()
         return {"invites": invites}
 
@@ -297,7 +333,7 @@ def cancel_invitation(space_id: str, invite_id: str, account: Account, db: DB):
 
 
 def _join_key(request: Request) -> bytes:
-    return service.code_key(request.app.state.confirmation_key)
+    return service.code_key(request.app.state.account_config.invite_key)
 
 
 def _lock_invited_space(db, space_id, not_found):

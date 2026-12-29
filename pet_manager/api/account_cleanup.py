@@ -1,174 +1,89 @@
-"""Reconcile absent accounts and remove their data in space-locked transactions."""
+"""Erase confirmed deleted accounts without removing another member's data."""
 
-import logging
-from asyncio import Event
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 
-from sqlalchemy import delete, select, union, update
-from sqlalchemy.dialects.mysql import insert as mysql_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-from sqlalchemy.engine import Engine
-from starlette.concurrency import run_in_threadpool
+from sqlalchemy import delete, select, union
 
-from pet_manager.api import space_services as spaces
-from pet_manager.api.errors import APIError
-from pet_manager.api.invite_services import delete_recipient_invite
-from pet_manager.api.models import Invitation, Member, MissingAccount, Space, WriteReceipt
+from pet_manager.api import auth, space_services as spaces
+from pet_manager.api.db import begin_write
+from pet_manager.api.models import Account, DeletedSubject, Invitation, Member, Space, WriteReceipt
 from pet_manager.api.space_scope import SpaceSession, across_spaces, use_space
 
-logger = logging.getLogger(__name__)
-_CONFIRM_AFTER = timedelta(hours=20)
+CONFIRM_AFTER = timedelta(hours=20)
 
 
-def _naive_utc(now: datetime) -> datetime:
-    return now.astimezone(timezone.utc).replace(tzinfo=None) if now.utcoffset() is not None else now
-
-
-def _candidates(db: SpaceSession) -> set[int]:
-    statement = union(
-        select(Member.account_id).where(Member.archived_at.is_(None), Member.account_id.is_not(None)),
-        select(Invitation.account_id).where(Invitation.account_id.is_not(None)),
-        select(Space.personal_owner_id).where(Space.personal_owner_id.is_not(None)),
-    )
-    with across_spaces(db):
-        return set(db.scalars(statement))
-
-
-def candidate_accounts(engine: Engine) -> set[int]:
+def candidates(engine, now):
     with SpaceSession(engine) as db:
-        return _candidates(db)
+        rows = db.execute(
+            select(Account.id, Account.subject)
+            .where(Account.state == "deleted", Account.deleted_seen_at < now - CONFIRM_AFTER)
+            .order_by(Account.id),
+        ).all()
+        return [(row.id, row.subject) for row in rows]
 
 
-def reconcile_missing(engine: Engine, queried: set[int], existing: set[int], now: datetime) -> list[int]:
-    """Apply one complete, validated Stock Manager observation."""
-    now = _naive_utc(now)
-    with SpaceSession(engine) as db, db.begin():
-        candidates = _candidates(db)
-        missing = (queried - existing) & candidates
-        recorded = set(db.scalars(select(MissingAccount.account_id)))
-        cleared = (recorded & existing) | (recorded - candidates)
-
-        # Competing runs take waiting-row locks in one order and preserve the first observation.
-        for account_id in sorted(missing | cleared):
-            if account_id in missing:
-                values = {"account_id": account_id, "first_missing_at": now}
-                if engine.dialect.name == "mysql":
-                    insert = mysql_insert(MissingAccount).values(**values).on_duplicate_key_update(
-                        first_missing_at=MissingAccount.first_missing_at,
-                    )
-                else:
-                    insert = sqlite_insert(MissingAccount).values(**values).on_conflict_do_nothing()
-                db.execute(insert)
-            else:
-                db.execute(delete(MissingAccount).where(MissingAccount.account_id == account_id))
-
-        cutoff = now - _CONFIRM_AFTER
-        return [
-            account_id for account_id in db.scalars(
-                select(MissingAccount.account_id).where(MissingAccount.first_missing_at <= cutoff)
-                .order_by(MissingAccount.account_id),
-            ) if account_id in missing
-        ]
-
-
-def _related_spaces(db: SpaceSession, account_id: int) -> list[int]:
+def _related_spaces(db, account_id):
     statement = union(
-        select(Member.space_id).where(Member.account_id == account_id, Member.archived_at.is_(None)),
+        select(Member.space_id).where(Member.account_id == account_id),
         select(Invitation.space_id).where(Invitation.account_id == account_id),
-        select(Space.id).where(Space.personal_owner_id == account_id),
+        select(Space.id).where(
+            (Space.created_by_account_id == account_id) | (Space.remover_account_id == account_id),
+        ),
     )
     with across_spaces(db):
         return sorted(db.scalars(statement))
 
 
-def _claim_confirmation(db: SpaceSession, account_id: int, cutoff: datetime) -> bool:
-    # Keep a successful observation of existence from clearing confirmation mid-transaction.
-    statement = (
-        update(MissingAccount)
-        .where(MissingAccount.account_id == account_id, MissingAccount.first_missing_at <= cutoff)
-        .values(first_missing_at=MissingAccount.first_missing_at)
-    )
-    return db.execute(statement).rowcount == 1
+def _still_deleted(db, account_id, now):
+    begin_write(db)
+    row = auth.lock_account(db, account_id)
+    return row if (
+        row is not None and row.state == "deleted" and row.deleted_seen_at is not None
+        and row.deleted_seen_at < now - CONFIRM_AFTER
+    ) else None
 
 
-def _prepare_account(engine: Engine, account_id: int, cutoff: datetime) -> list[int] | None:
-    with SpaceSession(engine) as db:
-        confirmed = select(MissingAccount.account_id).where(
-            MissingAccount.account_id == account_id, MissingAccount.first_missing_at <= cutoff,
-        )
-        if db.scalar(confirmed) is None:
-            return None
-        # Remove receipts before deleting the last reference that makes this account discoverable.
-        db.execute(delete(WriteReceipt).where(WriteReceipt.account_id == account_id))
-        # Claim confirmation after the receipt lock, so a writer waiting on a space cannot form a cycle.
-        if not _claim_confirmation(db, account_id, cutoff):
-            return None
-        space_ids = _related_spaces(db, account_id)
-        db.commit()
-        return space_ids
-
-def _clean_space(engine: Engine, account_id: int, space_id: int, cutoff: datetime) -> bool:
-    with SpaceSession(engine) as db, db.begin():
-        try:
-            space = spaces.lock_space(db, space_id)
-        except APIError as exc:
-            if exc.code != "space_not_found":
-                raise
-            return True
-        if not _claim_confirmation(db, account_id, cutoff):
+def _clean_space(engine, account_id, space_id, now):
+    with SpaceSession(engine, autoflush=False) as db:
+        if _still_deleted(db, account_id, now) is None:
             return False
-
+        space = db.get(Space, space_id, with_for_update=True)
+        if space is None:
+            return True
         with use_space(db, space_id):
             members = spaces.read_members(db, active_only=True)
             actor = next((member for member in members if member.account_id == account_id), None)
-            if space.kind == "personal":
-                if space.personal_owner_id == account_id:
-                    if any(member.account_id != account_id for member in members):
-                        raise RuntimeError("Inconsistent personal space membership")
-                    db.delete(space)
-                    db.flush()
-                    return True
+            remaining = [member for member in members if member.account_id != account_id]
+            if space.kind == "personal" and space.personal_owner_id == account_id:
+                if remaining:
+                    raise RuntimeError("Inconsistent personal space membership")
+                db.delete(space)
+            elif space.kind == "personal" and actor is not None:
+                raise RuntimeError("Inconsistent personal space owner")
+            else:
                 if actor is not None:
-                    raise RuntimeError("Inconsistent personal space owner")
-            elif actor is not None:
-                spaces.leave(db, space, actor, members, delete_household=True, source="system")
-            delete_recipient_invite(db, account_id)
-            db.flush()
+                    spaces.leave(db, space, actor, members, delete_household=True, source="system")
+                if remaining and space.kind == "shared":
+                    successor = min(remaining, key=lambda member: (member.joined_at, member.id))
+                    if space.remover_account_id == account_id:
+                        space.remover_account_id = successor.account_id
+                    if space.created_by_account_id == account_id:
+                        space.created_by_account_id = successor.account_id
+                db.execute(delete(Invitation).where(Invitation.account_id == account_id))
+            db.commit()
     return True
 
 
-def _finish_account(engine: Engine, account_id: int, cutoff: datetime) -> None:
-    with SpaceSession(engine) as db, db.begin():
-        if _claim_confirmation(db, account_id, cutoff) and not _related_spaces(db, account_id):
-            db.execute(delete(MissingAccount).where(MissingAccount.account_id == account_id))
-
-
-async def clean_confirmed(engine: Engine, account_ids: list[int], now: datetime, stop: Event) -> None:
-    cutoff = _naive_utc(now) - _CONFIRM_AFTER
-    for account_id in account_ids:
-        if stop.is_set():
+def clean_account(engine, account_id, now):
+    with SpaceSession(engine) as db:
+        space_ids = _related_spaces(db, account_id)
+    for space_id in space_ids:
+        if not _clean_space(engine, account_id, space_id, now):
             return
-        try:
-            space_ids = await run_in_threadpool(_prepare_account, engine, account_id, cutoff)
-        except Exception as exc:
-            logger.error("Account cleanup preparation failed: %s", type(exc).__name__)
-            continue
-
-        if space_ids is None:
-            continue
-        complete = True
-        for space_id in space_ids:
-            if stop.is_set():
-                return
-            try:
-                if not await run_in_threadpool(_clean_space, engine, account_id, space_id, cutoff):
-                    break
-            except Exception as exc:
-                complete = False
-                logger.error("Account cleanup space failed: %s", type(exc).__name__)
-        else:
-            if complete and not stop.is_set():
-                try:
-                    await run_in_threadpool(_finish_account, engine, account_id, cutoff)
-                except Exception as exc:
-                    logger.error("Account cleanup finalization failed: %s", type(exc).__name__)
+    with SpaceSession(engine) as db:
+        account = _still_deleted(db, account_id, now)
+        if account is not None and not _related_spaces(db, account_id):
+            db.execute(delete(WriteReceipt).where(WriteReceipt.account_id == account_id))
+            db.add(DeletedSubject(subject=account.subject, deleted_at=now))
+            db.delete(account)
+            db.commit()

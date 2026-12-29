@@ -18,7 +18,6 @@ opentelemetry-api==1.46.2
 pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
 pydantic==2.14.4
 pydantic-core==2.50.5
-pyjwt==2.15.1
 pymysql==1.2.4
 python-dotenv==1.2.4
 pyyaml==6.0.5
