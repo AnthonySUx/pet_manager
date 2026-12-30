@@ -4,6 +4,8 @@ English · [简体中文](README.zh-CN.md)
 
 The agreement between the backend and the iOS app for milestone M0. Change it only in a pull request that both owners approve.
 
+The M1 endpoints are in [m1.md](m1.md).
+
 - [pet-manager.yaml](pet-manager.yaml) defines local households, members and invitations.
 - The [account service repository](https://github.com/AnthonySUx/account_service) defines login, status and account endpoints in `account-service.yaml` and `app-integration.yaml`.
 

@@ -4,6 +4,8 @@
 
 M0 阶段后端和 iOS 之间的约定。要改只能通过 PR，并且两人都确认。
 
+M1 的接口见 [m1.zh-CN.md](m1.zh-CN.md)。
+
 - [pet-manager.yaml](pet-manager.yaml) 定义家庭、成员、邀请等本地接口。
 - [账号服务仓库](https://github.com/AnthonySUx/account_service) 的 `account-service.yaml` 和 `app-integration.yaml` 定义登录、状态和账号接口。
 
