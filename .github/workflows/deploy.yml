@@ -1,0 +1,28 @@
+name: Production deployment checks
+
+on:
+  pull_request:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate both Compose profiles
+        run: |
+          export MYSQL_PASSWORD="$(openssl rand -hex 32)"
+          export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 32)"
+          export PUBLIC_HOSTNAME=pets.example.com
+          for profile in caddy tunnel; do
+            COMPOSE_PROFILES="$profile" docker compose -f docker-compose.prod.yml config --quiet
+          done
+      - name: Check maintenance scripts
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y shellcheck
+          shellcheck scripts/*.sh

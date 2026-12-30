@@ -1,0 +1,27 @@
+{$PUBLIC_HOSTNAME} {
+	request_body {
+		max_size 2MB
+	}
+
+	@account_changed {
+		method POST
+		path /api/internal/account-changed
+	}
+	@internal path /api/internal /api/internal/*
+	@public path /health /api/*
+
+	route {
+		handle @account_changed {
+			reverse_proxy api:8001
+		}
+		handle @internal {
+			respond 404
+		}
+		handle @public {
+			reverse_proxy api:8001
+		}
+		handle {
+			respond 404
+		}
+	}
+}

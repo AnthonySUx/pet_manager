@@ -1,0 +1,132 @@
+name: pet-manager-prod
+
+x-runtime: &runtime
+  restart: unless-stopped
+  stop_grace_period: 30s
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+services:
+  mysql:
+    <<: *runtime
+    image: mysql:8.4
+    mem_limit: 320m
+    stop_grace_period: 60s
+    environment:
+      MYSQL_DATABASE: pet_manager
+      MYSQL_USER: pet_manager
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+    command:
+      - --performance-schema=OFF
+      - --innodb-buffer-pool-size=128M
+      - --max-connections=30
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks: [database]
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - MYSQL_PWD="$$MYSQL_PASSWORD" mysql --protocol=tcp --host=127.0.0.1
+          --user="$$MYSQL_USER" "$$MYSQL_DATABASE" --execute='SELECT 1'
+      interval: 5s
+      timeout: 3s
+      start_period: 45s
+      retries: 12
+
+  api:
+    <<: *runtime
+    image: pet-manager-prod:current
+    build: .
+    mem_limit: 192m
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: mysql+pymysql://pet_manager:${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}@mysql:3306/pet_manager
+      ACCOUNT_SERVICE_URL: ${ACCOUNT_SERVICE_URL:-}
+      ACCOUNT_SERVICE_ID: ${ACCOUNT_SERVICE_ID:-}
+      ACCOUNT_SERVICE_KEY: ${ACCOUNT_SERVICE_KEY:-}
+      ACCOUNT_NOTIFY_KEYS: ${ACCOUNT_NOTIFY_KEYS:-}
+      INVITE_CODE_SECRET: ${INVITE_CODE_SECRET:-}
+      STOCK_MANAGER_URL: ${STOCK_MANAGER_URL:-}
+      STOCK_MANAGER_SERVICE_KEY: ${STOCK_MANAGER_SERVICE_KEY:-}
+      API_DOCS_ENABLED: "false"
+    networks: [database, edge]
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen\nurlopen('http://localhost:8001/health', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
+  caddy:
+    <<: *runtime
+    profiles: [caddy]
+    image: caddy:2.11.9-alpine
+    mem_limit: 64m
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        if [ -z "$${PUBLIC_HOSTNAME}" ]; then
+          echo "PUBLIC_HOSTNAME is required for the caddy profile." >&2
+          exit 1
+        fi
+        exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+    environment:
+      PUBLIC_HOSTNAME: ${PUBLIC_HOSTNAME:-}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [edge]
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:2019/config/"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+  tunnel:
+    <<: *runtime
+    profiles: [tunnel]
+    image: pet-manager-prod-tunnel:2026.12.0
+    build:
+      context: .
+      dockerfile: Dockerfile.tunnel
+    mem_limit: 64m
+    entrypoint: [/busybox, sh, -ec]
+    command:
+      - |
+        if [ -z "$${TUNNEL_TOKEN}" ]; then
+          echo "TUNNEL_TOKEN is required for the tunnel profile." >&2
+          exit 1
+        fi
+        exec /usr/local/bin/cloudflared tunnel --no-autoupdate --metrics 127.0.0.1:2000 run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    networks: [edge]
+    healthcheck:
+      test: [CMD, cloudflared, tunnel, --metrics, "127.0.0.1:2000", ready]
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
+networks:
+  database:
+    internal: true
+  edge: {}
+
+volumes:
+  mysql_data:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,4 @@
+FROM busybox:1.37.0-musl AS shell
+
+FROM cloudflare/cloudflared:2026.12.0
+COPY --from=shell /bin/busybox /busybox
