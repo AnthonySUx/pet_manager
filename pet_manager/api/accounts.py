@@ -7,7 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, Path, Request, Response
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -160,26 +160,26 @@ def list_sessions(actor: Actor, db: DB, request: Request):
     ]
 
 
-def _delete_sessions(db, predicate):
+def _delete_sessions(db, *, session_id=None, keep=None):
     account, _ = auth.lock_authenticated(db)
-    db.execute(delete(AccountSession).where(AccountSession.account_id == account.id, predicate))
+    auth.delete_account_sessions(db, account.id, session_id=session_id, keep=keep)
     db.commit()
     return Response(status_code=204)
 
 
 @router.delete("/auth/session", status_code=204)
 def sign_out(actor: Actor, db: DB):
-    return _delete_sessions(db, AccountSession.id == actor.session_id)
+    return _delete_sessions(db, session_id=actor.session_id)
 
 
 @router.delete("/auth/sessions/{session_id}", status_code=204)
 def revoke_session(session_id: Annotated[int, Path(ge=1, le=2**31 - 1)], actor: Actor, db: DB):
-    return _delete_sessions(db, AccountSession.id == session_id)
+    return _delete_sessions(db, session_id=session_id)
 
 
 @router.post("/auth/sessions/revoke-others", status_code=204)
 def revoke_other_sessions(actor: Actor, db: DB):
-    return _delete_sessions(db, AccountSession.id != actor.session_id)
+    return _delete_sessions(db, keep=actor.session_id)
 
 
 @router.get("/health/account-sync")

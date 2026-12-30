@@ -84,6 +84,9 @@ def clean_account(engine, account_id, now):
         account = _still_deleted(db, account_id, now)
         if account is not None and not _related_spaces(db, account_id):
             db.execute(delete(WriteReceipt).where(WriteReceipt.account_id == account_id))
+            auth.delete_account_sessions(db, account_id)
+            # Delete the child rows before the foreign key cascade can reach them.
+            db.flush()
             db.add(DeletedSubject(subject=account.subject, deleted_at=now))
             db.delete(account)
             db.commit()

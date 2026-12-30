@@ -50,6 +50,21 @@ def lock_account(db, account_id):
     return db.get(Account, account_id, with_for_update=True, populate_existing=True)
 
 
+def delete_account_sessions(db, account_id, *, session_id=None, keep=None):
+    """Delete sessions after the caller has locked the account."""
+    statement = select(AccountSession.id).where(AccountSession.account_id == account_id)
+    if session_id is not None:
+        statement = statement.where(AccountSession.id == session_id)
+    if keep is not None:
+        statement = statement.where(AccountSession.id != keep)
+    ids = db.scalars(statement.order_by(AccountSession.id)).all()
+    for candidate_id in ids:
+        # The expiry sweep also locks the primary key before changing secondary indexes.
+        session = db.get(AccountSession, candidate_id, with_for_update=True, populate_existing=True)
+        if session is not None and session.account_id == account_id:
+            db.delete(session)
+
+
 def lock_authenticated(db):
     begin_write(db)
     account_id, session_id, clock = db.info["authenticated_session"]

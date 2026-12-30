@@ -3,7 +3,8 @@ import json
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from threading import Barrier, Lock
+from threading import Barrier, Event, Lock, get_ident
+from time import monotonic
 from uuid import uuid4
 
 import httpx
@@ -14,7 +15,7 @@ from httpx import AsyncClient
 from sqlalchemy import event, insert, select, update
 
 from conftest import SERVICE_ID, seed_account, subject
-from pet_manager.api import main
+from pet_manager.api import account_cleanup, auth, main
 from pet_manager.api.auth import token_hash
 from pet_manager.api.models import Account, AccountSession, ActivityLog, DeletedSubject, HouseholdSettings, Invitation, Member, Space, utcnow
 
@@ -524,3 +525,110 @@ def test_mysql_mixed_login_sync_and_household_writes_have_no_deadlocks(mysql_api
         ))) == {1, 2, 3, 7, 8, 9}
         target = connection.scalar(select(Account.id).where(Account.subject == subject(10)))
         assert connection.scalar(select(Invitation.account_id).where(Invitation.space_id == _SHARED_SPACE)) == target
+
+
+@pytest.mark.parametrize("operation", ["revoke_others", "clean_account"])
+def test_mysql_expired_session_prune_and_account_session_deletion(mysql_api, mysql_database, operation):
+    now = utcnow()
+    with mysql_database.begin() as connection:
+        _ensure_account(connection, 1)
+        _ensure_account(connection, 2)
+        current_id = connection.scalar(select(AccountSession.id).where(AccountSession.account_id == 1))
+        # Rows for a different account make the account_id index selective, as it is in production.
+        connection.execute(insert(AccountSession), [
+            {
+                "account_id": 2, "token_hash": token_hash(f"foreign-{number:035d}"), "device_name": "Other account",
+                "session_version": 1, "created_at": now, "last_used_at": now,
+            }
+            for number in range(128)
+        ])
+        foreign_ids = set(connection.scalars(select(AccountSession.id).where(AccountSession.account_id == 2)))
+        cutoff = now - auth.SESSION_LIFETIME
+        expired_id = connection.execute(insert(AccountSession).values(
+            account_id=1, token_hash=token_hash("x" * 43), device_name="Expired device",
+            session_version=1, created_at=cutoff, last_used_at=cutoff,
+        )).inserted_primary_key[0]
+        if operation == "clean_account":
+            connection.execute(update(Account).where(Account.id == 1).values(
+                state="deleted", deleted_seen_at=now - timedelta(days=1),
+            ))
+
+    prune_locked = Event()
+    release_prune = Event()
+    competing_statement = Event()
+    prune_thread = None
+    competing_connection = None
+    deadlocks = []
+
+    def hold_prune(_connection, _cursor, statement, _params, _context, _many):
+        if get_ident() == prune_thread and "FROM account_sessions" in statement and "FOR UPDATE" in statement:
+            prune_locked.set()
+            assert release_prune.wait(15)
+
+    def identify_delete(connection, _cursor, statement, params, _context, _many):
+        nonlocal competing_connection
+        if get_ident() == prune_thread:
+            return
+        row_lock = (
+            "FROM account_sessions" in statement and "FOR UPDATE" in statement and expired_id in params.values()
+        )
+        bulk_delete = statement.startswith(("DELETE FROM account_sessions", "DELETE FROM accounts"))
+        if row_lock or bulk_delete:
+            competing_connection = connection.connection.driver_connection.thread_id()
+            competing_statement.set()
+
+    def capture(context):
+        if context.original_exception.args[:1] == (1213,):
+            deadlocks.append(context.original_exception.args)
+
+    def prune():
+        nonlocal prune_thread
+        prune_thread = get_ident()
+        auth.prune_expired_sessions(mysql_database, lambda: now)
+
+    def compete():
+        if operation == "clean_account":
+            return account_cleanup.clean_account(mysql_database, 1, now)
+        return mysql_api.post("/api/auth/sessions/revoke-others", headers={"Authorization": f"Bearer {1:043d}"})
+
+    event.listen(mysql_database, "after_cursor_execute", hold_prune)
+    event.listen(mysql_database, "before_cursor_execute", identify_delete)
+    event.listen(mysql_database, "handle_error", capture)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            pruning = pool.submit(prune)
+            try:
+                assert prune_locked.wait(5)
+                competing = pool.submit(compete)
+                assert competing_statement.wait(5)
+                # Observe the competing statement waiting in MySQL while the primary key is
+                # held. SHOW PROCESSLIST can see this user's connections without extra grants.
+                deadline = monotonic() + 5
+                with mysql_database.connect() as observer:
+                    while monotonic() < deadline:
+                        rows = observer.exec_driver_sql("SHOW FULL PROCESSLIST").mappings()
+                        if any(row["Id"] == competing_connection and row["Command"] == "Query"
+                               and row["Time"] >= 1 for row in rows):
+                            break
+                    else:
+                        pytest.fail("MySQL never showed the competing session deletion waiting")
+            finally:
+                release_prune.set()
+            failures = [future.exception(timeout=5) for future in (pruning, competing)]
+            assert not deadlocks, f"MySQL deadlocks: {deadlocks}"
+            assert failures == [None, None]
+            response = competing.result()
+    finally:
+        event.remove(mysql_database, "after_cursor_execute", hold_prune)
+        event.remove(mysql_database, "before_cursor_execute", identify_delete)
+        event.remove(mysql_database, "handle_error", capture)
+
+    with mysql_database.connect() as connection:
+        sessions = set(connection.scalars(select(AccountSession.id)))
+        if operation == "revoke_others":
+            assert response.status_code == 204
+            assert sessions == foreign_ids | {current_id}
+        else:
+            assert sessions == foreign_ids
+            assert connection.scalar(select(Account.id).where(Account.id == 1)) is None
+            assert connection.scalar(select(DeletedSubject.subject)) == subject(1)
