@@ -1,11 +1,11 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import timedelta, timezone
+from datetime import timedelta
 from threading import Barrier, Event, Lock, get_ident
 from uuid import uuid4
 
 import httpx
-import jwt
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import event, func, inspect, select
@@ -14,39 +14,73 @@ from sqlalchemy.exc import IntegrityError
 from pet_manager.api import main, space_services as service
 from pet_manager.api.models import ActivityLog, Base, HouseholdSettings, Member, Space, WriteReceipt, utcnow
 from pet_manager.api.space_scope import SpaceSession, use_space
+from conftest import SERVICE_ID, seed_account, subject
 
-ACCOUNTS = {
-    character * 43: {"id": number, "display_name": name}
-    for number, (character, name) in enumerate(zip("abcdef", ("Lin", "Mei", "Rui", "Aki", "Ana", "Kai")), 1)
-}
-CONFIRMATION_KEY = "disposable-confirmation-key-for-tests-only-never-used-in-production"
+ACCOUNTS = dict(zip("abcdefg", enumerate(("Lin", "Mei", "Rui", "Aki", "Ana", "Kai", "Ira"), 1)))
+_CONFIRMATIONS = {}
+
+
+def account_upstream(upstream, *, imported_names=False):
+    payload = json.loads(upstream.content)
+    if payload["kind"] == "login":
+        account_id, name = ACCOUNTS[payload["code"][0]]
+        if imported_names and account_id == 2:
+            name = "Lin"
+        return httpx.Response(200, json={
+            "service_id": SERVICE_ID, "kind": "login", "account_id": subject(account_id),
+            "display_name": name, "locale": "en", "session_version": 1,
+        })
+    claims = _CONFIRMATIONS.get(payload["code"])
+    if claims is None:
+        return httpx.Response(403, json={"code": "grant_invalid"})
+    return httpx.Response(200, json=claims)
+
+
+def configured_api(app, monkeypatch, *, stock=None):
+    original = httpx.AsyncClient
+
+    def respond(upstream):
+        if upstream.url.host == "account.test":
+            return account_upstream(upstream, imported_names=stock is not None)
+        assert stock is not None
+        return stock(upstream)
+
+    def transport_client(**options):
+        options["transport"] = httpx.MockTransport(respond)
+        return original(**options)
+
+    monkeypatch.setattr(main.httpx, "AsyncClient", transport_client)
+    return TestClient(app, raise_server_exceptions=False)
+
+
+def seed_identities(database):
+    with database.begin() as connection:
+        for number, _ in ACCOUNTS.values():
+            seed_account(connection, number)
 
 
 @pytest.fixture
-def api(app, monkeypatch):
-    original = httpx.AsyncClient
-
-    def fake_stock(request):
-        token = request.headers["Authorization"].split(" ", 1)[1]
-        if token == "x" * 43:
-            return httpx.Response(503)
-        if token not in ACCOUNTS:
-            return httpx.Response(401, json={"code": "session_invalid"})
-        return httpx.Response(200, json=ACCOUNTS[token])
-
-    monkeypatch.setattr(
-        main.httpx, "AsyncClient",
-        lambda **options: original(transport=httpx.MockTransport(fake_stock), **options),
-    )
-    monkeypatch.setenv("STOCK_MANAGER_CONFIRMATION_KEY", CONFIRMATION_KEY)
-    with TestClient(app, raise_server_exceptions=False) as client:
+def api(app, migrated_database, monkeypatch):
+    seed_identities(migrated_database)
+    with configured_api(app, monkeypatch) as client:
         yield client
+
+
+def session_token(api, who):
+    if who not in ACCOUNTS:
+        return who * 43
+    sessions = api.__dict__.setdefault("test_sessions", {})
+    if who not in sessions:
+        login = api.post("/api/auth/session", json={"code": who * 43, "verifier": "v" * 43, "device_name": "Test"})
+        assert login.status_code == 201, login.text
+        sessions[who] = login.json()["token"]
+    return sessions[who]
 
 
 def request(api, method, path, *, who="a", body=None, space=None, key=None, confirmation=None):
     headers = {}
     if who is not None:
-        headers["Authorization"] = "Bearer " + who * 43
+        headers["Authorization"] = "Bearer " + session_token(api, who)
     if method != "GET":
         headers["Idempotency-Key"] = key or str(uuid4())
     if space is not None:
@@ -78,16 +112,18 @@ def join(database, space, person, name):
             return member_id
 
 
-def token(space, member, *, algorithm="HS256", secret=CONFIRMATION_KEY, **updates):
-    issued = int(utcnow().replace(tzinfo=timezone.utc).timestamp())
+def token(space, member, **updates):
+    from secrets import token_urlsafe
+
+    code = token_urlsafe(32)
     claims = {
-        "iss": "stock_manager", "aud": "pet_manager", "sub": "1",
-        "action": "pet_manager.remove_member", "space_id": space, "member_id": member,
-        "iat": issued, "exp": issued + 300,
+        "service_id": SERVICE_ID, "kind": "confirmation", "account_id": subject(1),
+        "action": "space.remove_member", "resource": {"space_id": space, "member_id": member},
+        "session_version": 1,
     }
     claims.update(updates)
-    claims = {key: value for key, value in claims.items() if value is not None}
-    return jwt.encode(claims, secret, algorithm=algorithm)
+    _CONFIRMATIONS[code] = claims
+    return code
 
 
 def data(database, model, *conditions):
@@ -96,7 +132,7 @@ def data(database, model, *conditions):
 
 
 def test_space_list_creates_only_own_personal_space(api, migrated_database):
-    for person, status, code in [(None, 401, "session_invalid"), ("x", 503, "account_service_unavailable")]:
+    for person, status, code in [(None, 401, "session_invalid"), ("x", 401, "session_invalid")]:
         error(request(api, "GET", "/api/spaces", who=person), status, code)
     assert data(migrated_database, Space) == []
     personal, = request(api, "GET", "/api/spaces").json()
@@ -126,9 +162,9 @@ def test_space_list_creates_only_own_personal_space(api, migrated_database):
     ("PATCH", "/api/members/1", {"name": "Lin"}, True),
 ])
 def test_every_route_handles_auth_failures(api, migrated_database, method, path, body, scoped):
-    for who, status, code in [(None, 401, "session_invalid"), ("x", 503, "account_service_unavailable")]:
+    for who, status, code in [(None, 401, "session_invalid"), ("x", 401, "session_invalid")]:
         response = request(
-            api, method, path, who=who, body=body, space=1 if scoped else None, confirmation="dummy",
+            api, method, path, who=who, body=body, space=1 if scoped else None, confirmation="A" * 43,
         )
         error(response, status, code)
     assert not data(migrated_database, Space)
@@ -293,11 +329,11 @@ def test_removal_checks_order_and_replays(api, migrated_database):
     mei = join(migrated_database, home_id, 2, "Mei")
     item = f"/api/spaces/{home_id}/members/{mei}"
     personal = request(api, "GET", "/api/spaces").json()[0]
-    error(request(api, "DELETE", item, who="c", confirmation="bad"), 404, "space_not_found")
-    error(request(api, "DELETE", f"/api/spaces/{personal['id']}/members/{mei}", confirmation="bad"), 409, "personal_space_locked")
-    error(request(api, "DELETE", item, who="b", confirmation="bad"), 403, "removal_not_allowed")
-    error(request(api, "DELETE", f"/api/spaces/{home_id}/members/{home['member_id']}", confirmation="bad"), 403, "removal_not_allowed")
-    error(request(api, "DELETE", f"/api/spaces/{home_id}/members/2147483648", confirmation="bad"), 404, "member_not_found")
+    error(request(api, "DELETE", item, who="c", confirmation="A" * 43), 404, "space_not_found")
+    error(request(api, "DELETE", f"/api/spaces/{personal['id']}/members/{mei}", confirmation="A" * 43), 409, "personal_space_locked")
+    error(request(api, "DELETE", item, who="b", confirmation="A" * 43), 403, "removal_not_allowed")
+    error(request(api, "DELETE", f"/api/spaces/{home_id}/members/{home['member_id']}", confirmation="A" * 43), 403, "removal_not_allowed")
+    error(request(api, "DELETE", f"/api/spaces/{home_id}/members/2147483648", confirmation="A" * 43), 404, "member_not_found")
     missing = request(api, "DELETE", item)
     error(missing, 422, "validation_error")
     assert missing.json()["params"] == {
@@ -316,38 +352,16 @@ def test_removal_checks_order_and_replays(api, migrated_database):
     assert confirmation not in repr(data(migrated_database, WriteReceipt))
 
 
-@pytest.mark.parametrize("invalid", [
-    {"exp": 1}, {"secret": "another-disposable-confirmation-key-long-enough-for-tests"},
-    {"algorithm": "HS384"}, {"algorithm": "none", "secret": ""},
-    {"iat": None}, {"sub": "2"}, {"space_id": 9_999}, {"member_id": 9_999},
-    {"action": "pet_manager.other"}, {"space_id": True}, {"member_id": True},
-    {"exp": True}, {"iat": True}, {"exp": 4_102_444_800}, {"aud": ["pet_manager"]},
-    {"iss": "other"}, {"sub": 1},
+@pytest.mark.parametrize("changes", [
+    {"account_id": subject(2)}, {"service_id": subject(432)}, {"kind": "login"},
+    {"action": "space.leave"}, {"resource": {"space_id": 99, "member_id": 1}},
 ])
-def test_invalid_confirmations_are_identical_and_do_not_leak(api, migrated_database, invalid, caplog):
+def test_invalid_confirmation_is_rejected(api, migrated_database, changes):
     home = create(api)["id"]
-    mei = join(migrated_database, home, 2, "Mei")
-    claims = {"space_id": home, "member_id": mei} | invalid
-    dangerous = token(claims.pop("space_id"), claims.pop("member_id"), **claims)
-    response = request(api, "DELETE", f"/api/spaces/{home}/members/{mei}", confirmation=dangerous)
-    assert response.status_code == 403
-    assert response.json() == {
-        "code": "confirmation_invalid", "params": {}, "detail": "Invalid or expired confirmation",
-    }
-    assert dangerous not in caplog.text + response.text + repr(data(migrated_database, WriteReceipt))
-    assert data(migrated_database, Member, Member.id == mei)[0].account_id == 2
-
-
-@pytest.mark.parametrize("raw", [None, "", " " * 40, "short-private-config"])
-def test_confirmation_configuration_is_required_and_redacted(app, monkeypatch, raw):
-    if raw is None:
-        monkeypatch.delenv("STOCK_MANAGER_CONFIRMATION_KEY")
-    else:
-        monkeypatch.setenv("STOCK_MANAGER_CONFIRMATION_KEY", raw)
-    with pytest.raises(RuntimeError, match="STOCK_MANAGER_CONFIRMATION_KEY") as failure:
-        with TestClient(app):
-            pytest.fail("The invalid key was accepted")
-    assert raw is None or not raw.strip() or raw not in str(failure.value)
+    member = join(migrated_database, home, 2, "Mei")
+    path = f"/api/spaces/{home}/members/{member}"
+    error(request(api, "DELETE", path, confirmation=token(home, member, **changes)), 403, "confirmation_invalid")
+    assert data(migrated_database, Member, Member.id == member)[0].account_id == 2
 
 
 @pytest.mark.parametrize("method,path,body", [
@@ -382,12 +396,14 @@ def test_each_write_exposes_idempotency_errors(api, migrated_database, monkeypat
 
 
 @contextmanager
-def compete(database, prefix: str, workers: int, *, owner_query: bool = False):
+def compete(database, prefix: str, workers: int):
     barrier = Barrier(workers, timeout=15)
     threads = set()
     connections = set()
     lock = Lock()
-    phase = "after_cursor_execute" if owner_query else "before_cursor_execute"
+    phase = "before_cursor_execute"
+    if database.dialect.name == "sqlite":
+        prefix = "BEGIN IMMEDIATE"
 
     def intercept(connection, _cursor, statement, _params, _context, _many):
         if prefix not in statement:
@@ -412,20 +428,23 @@ def compete(database, prefix: str, workers: int, *, owner_query: bool = False):
 
 @pytest.mark.parametrize("database", ["file"], indirect=True)
 def test_six_first_requests_create_one_personal_space(api, migrated_database):
-    with compete(migrated_database, "WHERE spaces.personal_owner_id =", 6, owner_query=True):
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            results = list(pool.map(lambda _: request(api, "GET", "/api/spaces"), range(6)))
-    assert [result.status_code for result in results] == [200] * 6, [result.text for result in results]
-    assert all(result.json() == results[0].json() for result in results)
-    for model in (Space, Member, HouseholdSettings):
-        assert len(data(migrated_database, model)) == 1
-    assert not data(migrated_database, ActivityLog)
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        responses = list(pool.map(
+            lambda _: api.post("/api/auth/session", json={
+                "code": "a" * 43, "verifier": "v" * 43, "device_name": "Concurrent",
+            }), range(6),
+        ))
+    assert all(response.status_code == 201 for response in responses), [response.text for response in responses]
+    assert len({response.json()["token"] for response in responses}) == 6
+    assert len(data(migrated_database, Space)) == len(data(migrated_database, Member)) == 1
 
 
 @pytest.mark.parametrize("database", ["file"], indirect=True)
 def test_last_two_members_leave_with_at_most_one_success(api, migrated_database):
     home = create(api)["id"]
     join(migrated_database, home, 2, "Mei")
+    for who in "ab":
+        session_token(api, who)
     with compete(migrated_database, "INSERT INTO write_receipts", 2):
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = list(pool.map(lambda who: request(api, "POST", f"/api/spaces/{home}/leave", who=who, body={}), "ab"))
@@ -442,7 +461,7 @@ def test_confirmed_last_departure_rechecks_after_concurrent_join(api, migrated_d
     locked, departure = Event(), Event()
 
     def observe(_conn, _cursor, statement, _params, _context, _many):
-        if "INSERT INTO write_receipts" in statement:
+        if "INSERT INTO write_receipts" in statement or statement == "BEGIN IMMEDIATE":
             departure.set()
 
     def concurrent_join():
@@ -474,6 +493,8 @@ def test_concurrent_departures_only_transfer_rights_to_remaining_member(api, mig
     home = create(api)["id"]
     join(migrated_database, home, 2, "Mei")
     join(migrated_database, home, 3, "Rui")
+    for who in "ab":
+        session_token(api, who)
     with compete(migrated_database, "INSERT INTO write_receipts", 2):
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = list(pool.map(lambda who: request(api, "POST", f"/api/spaces/{home}/leave", who=who, body={}), "ab"))
@@ -491,3 +512,14 @@ def test_personal_unique_constraint_and_generated_owner(api, migrated_database):
     with pytest.raises(IntegrityError), migrated_database.begin() as connection:
         connection.execute(Space.__table__.insert().values(**values))
     assert personal["kind"] == "personal"
+
+
+def test_remove_member_idempotency_key_still_requires_lowercase(api, migrated_database):
+    home = create(api)["id"]
+    member = join(migrated_database, home, 2, "Mei")
+    path = f"/api/spaces/{home}/members/{member}"
+    confirmation = token(home, member)
+    key = "abcdef00-1234-4567-89ab-cdef01234567"
+    error(request(api, "DELETE", path, confirmation=confirmation, key=key.upper()), 422, "idempotency_key_invalid")
+    assert data(migrated_database, Member, Member.id == member)[0].account_id == 2
+    assert request(api, "DELETE", path, confirmation=confirmation, key=key).status_code == 204

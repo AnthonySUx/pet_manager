@@ -15,11 +15,49 @@ class Base(DeclarativeBase):
     pass
 
 
-class MissingAccount(Base):
-    __tablename__ = "missing_accounts"
+_ACCOUNT_TIME = DateTime().with_variant(DATETIME(fsp=6), "mysql")
+_ACCOUNT_TABLE = {"mysql_engine": "InnoDB", "mysql_charset": "utf8mb4", "mysql_collate": "utf8mb4_bin"}
 
-    account_id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
-    first_missing_at: Mapped[datetime] = mapped_column(DateTime().with_variant(DATETIME(fsp=6), "mysql"))
+
+class Account(Base):
+    __tablename__ = "accounts"
+    __table_args__ = (
+        UniqueConstraint("subject", name="uq_accounts_subject"),
+        CheckConstraint("state IN ('active', 'deleted')", name="ck_accounts_state"),
+        CheckConstraint("session_version >= 1", name="ck_accounts_session_version"),
+        Index("ix_accounts_cleanup", "state", "deleted_seen_at"),
+        {**_ACCOUNT_TABLE, "sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    subject: Mapped[str] = mapped_column(String(36))
+    display_name: Mapped[str | None] = mapped_column(String(30))
+    ui_locale: Mapped[str | None] = mapped_column(String(5))
+    session_version: Mapped[int] = mapped_column(server_default="1")
+    state: Mapped[str] = mapped_column(String(7), server_default="active")
+    deleted_seen_at: Mapped[datetime | None] = mapped_column(_ACCOUNT_TIME)
+    created_at: Mapped[datetime] = mapped_column(_ACCOUNT_TIME, default=utcnow)
+
+
+class AccountSession(Base):
+    __tablename__ = "account_sessions"
+    __table_args__ = (UniqueConstraint("token_hash", name="uq_account_sessions_token_hash"), _ACCOUNT_TABLE)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64))
+    device_name: Mapped[str] = mapped_column(String(100))
+    session_version: Mapped[int]
+    created_at: Mapped[datetime] = mapped_column(_ACCOUNT_TIME)
+    last_used_at: Mapped[datetime] = mapped_column(_ACCOUNT_TIME)
+
+
+class DeletedSubject(Base):
+    __tablename__ = "deleted_subjects"
+    __table_args__ = (_ACCOUNT_TABLE,)
+
+    subject: Mapped[str] = mapped_column(String(36), primary_key=True)
+    deleted_at: Mapped[datetime] = mapped_column(_ACCOUNT_TIME)
 
 
 class WriteReceipt(Base):

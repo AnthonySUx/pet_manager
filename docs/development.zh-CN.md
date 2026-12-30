@@ -16,9 +16,9 @@ cp .env.example .env
 
 替换 `.env` 中的两处密码占位值。应用密码在 `MYSQL_PASSWORD` 和 `DATABASE_URL` 中使用同一个值。URL 中的保留字符需要进行百分号编码（percent-encoding）。Compose 将 MySQL 8.4 绑定到 `127.0.0.1:3308`。命名卷会在停机后保留数据和凭据。
 
-将 `STOCK_MANAGER_URL` 设为 Stock Manager 的基础 URL。两个 API 都在本机运行时用 `http://127.0.0.1:8000`。在 Docker 中使用 API 容器能访问的 URL。该 URL 必须使用 HTTP 或 HTTPS，且不能带用户凭据、查询参数或片段。Pet Manager 启动时要求提供此配置。公开的 `/health` 端点不会请求 Stock Manager。
+设置 `ACCOUNT_SERVICE_URL`、`ACCOUNT_SERVICE_ID` 和 `ACCOUNT_SERVICE_KEY`。URL 必须为 HTTP(S) 且不能包含凭据、查询或片段。ID 来自账号服务，密钥要与账号服务分配给 Pet Manager 的密钥一致。`ACCOUNT_NOTIFY_KEYS` 接受一把或用逗号分隔的两把通知密钥，轮换期间两把都有效。
 
-将 `STOCK_MANAGER_CONFIRMATION_KEY` 设为与 Stock Manager 中的 `PET_MANAGER_CONFIRMATION_KEY` 相同的值。使用独立的至少 32 字节的密钥。在启动前替换占位值。该密钥用于核对移除成员的确认凭证，只应保存在两个后端。更换密钥会让未使用的邀请码失效。
+设定独立的 `INVITE_CODE_SECRET`。更换它会使未使用的邀请码失效。上述密钥各至少 32 字节，互不相同。家庭导入通过配对的 `STOCK_MANAGER_URL` 和 `STOCK_MANAGER_SERVICE_KEY` 启用。服务密钥取 Stock Manager 的 `PET_MANAGER_SERVICE_KEYS` 中一把，两个配置同时留空则不导入家庭。启动不检查任何上游是否在线。
 
 ```sh
 docker compose up --wait mysql
@@ -34,9 +34,11 @@ curl --fail http://127.0.0.1:8001/health
 
 如果用 SQLite 做本机开发，在 `.env` 中设置 `DATABASE_URL=sqlite:///./pet_manager.db`，然后运行上面的迁移和 API 启动命令。API 要求设置数据库 URL，并将数据库迁移到最新版本。在 `.env` 中设置 `API_DOCS_ENABLED=true` 后重启，可启用 `/docs`、`/redoc` 和 `/openapi.json`。
 
-`STOCK_MANAGER_SERVICE_KEY` 为空时关闭每晚账号清理。启用时使用与 Stock Manager 的 `PET_MANAGER_SERVICE_KEY` 相同的服务密钥，并让 `STOCK_MANAGER_URL` 指向能访问其内部接口的地址。服务密钥至少 32 字节，且必须与确认密钥不同。
+状态查询启动后立即在后台运行，之后每 60 秒运行。过去 10 分钟未完成一次完整同步时，`/api/health/account-sync` 返回 503。容器检查使用独立的 `/health`。
 
-清理最早在下一个 UTC 19:00 运行。只有连续两次有效的夜间查询都确认账号不存在，且间隔至少 20 小时，才会清理。有效回答确认账号存在时取消等待。任一批失败、所有账号都不存在，或不存在的账号超过三个且占查询总数的比例超过 20% 时，数据和等待确认均保持原样。
+每日 UTC 19:00 清理。账号需在本地已观察到注销超过 20 小时，且清理前的查询明确确认注销。任何批查询失败、或确认数超过三个且占本地账号总数超过 20% 时停止清理。迁移到本地账号要求旧数据库没有空间、成员、邀请或写入回执。提示数据非空时使用新库，保留旧库。
+
+恢复账号服务备份前运行 `python -m pet_manager.admin deleted-subjects` 导出已注销的 UUID。
 
 ## 运行测试
 

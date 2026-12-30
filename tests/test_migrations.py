@@ -53,6 +53,8 @@ def test_migration_round_trip(database, migrate):
         assert context.get_current_heads() == (head,)
         assert connection.execute(select(table)).one() == before
 
+    with database.begin() as connection:
+        connection.execute(table.delete())
     migrate(command.downgrade, "base")
     with database.connect() as connection:
         assert set(inspect(connection).get_table_names()) == {"alembic_version"}
@@ -63,9 +65,9 @@ def test_offline_sql(monkeypatch):
     config = alembic_config()
     config.output_buffer = StringIO()
     monkeypatch.setenv("DATABASE_URL", "sqlite://")
-    command.upgrade(config, "head", sql=True)
+    command.upgrade(config, "0005", sql=True)
     sql = config.output_buffer.getvalue()
-    for table in EXPECTED_TABLES:
+    for table in EXPECTED_TABLES - {"accounts", "account_sessions", "deleted_subjects"}:
         assert f"CREATE TABLE {table} " in sql
 
 
@@ -109,7 +111,7 @@ def test_invitation_migration_preserves_existing_household_data(database, migrat
             "entity_id": "31", "changes": {}, "operation_id": str(uuid4()), "source": "app", "occurred_at": utcnow(),
         })
     existing = snapshot(tables)
-    migrate(command.upgrade, "head")
+    migrate(command.upgrade, "0005")
     assert snapshot(tables) == existing
     with database.begin() as connection, pytest.raises(DBAPIError) as rejected:
         connection.execute(Space.__table__.update().where(Space.id == 31).values(source_space_id=57))
@@ -121,3 +123,31 @@ def test_invitation_migration_preserves_existing_household_data(database, migrat
     migrate(command.downgrade, "0002")
     assert snapshot(tables) == existing
     assert "source_space_id" not in {column["name"] for column in inspect(database).get_columns("spaces")}
+
+
+
+@pytest.mark.parametrize("table,payload", [
+    ("spaces", {"kind": "shared", "name": "Retain", "created_by_account_id": 1}),
+    ("write_receipts", {"id": str(uuid4()), "account_id": 9, "request_key": str(uuid4()), "fingerprint": "f" * 64, "created_at": utcnow()}),
+])
+def test_local_account_migration_refuses_existing_data_before_ddl(database, migrate, table, payload):
+    migrate(command.upgrade, "0005")
+    with database.begin() as connection:
+        target = Table(table, MetaData(), autoload_with=connection)
+        connection.execute(target.insert().values(**payload))
+        before = connection.execute(select(target)).all()
+    with pytest.raises(RuntimeError, match="requires an empty database"):
+        migrate(command.upgrade, "head")
+    assert "accounts" not in inspect(database).get_table_names()
+    assert "missing_accounts" in inspect(database).get_table_names()
+    with database.begin() as connection:
+        assert connection.execute(select(target)).all() == before
+        connection.execute(target.delete())
+
+
+def test_local_account_migration_refuses_offline_sql(monkeypatch):
+    config = alembic_config()
+    config.output_buffer = StringIO()
+    monkeypatch.setenv("DATABASE_URL", "sqlite://")
+    with pytest.raises(RuntimeError, match="live empty-database check"):
+        command.upgrade(config, "0005:0006", sql=True)

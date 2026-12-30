@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse, Response
 
+from pet_manager.api.auth import lock_authenticated
 from pet_manager.api.errors import APIError
 from pet_manager.api.models import WriteReceipt, utcnow
 
@@ -132,6 +133,8 @@ def _retrying(endpoint, *, use_receipt: bool):
         body = await request.body() if request is not None else None
         for attempt in range(1, _MAX_WRITE_ATTEMPTS + 1):
             try:
+                if use_receipt and "authenticated_session" in db.info:
+                    await run_in_threadpool(lock_authenticated, db)
                 if request is not None:
                     replay = await run_in_threadpool(_claim, request, body, db)
                     if replay is not None:

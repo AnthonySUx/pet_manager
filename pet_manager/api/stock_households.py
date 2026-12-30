@@ -1,81 +1,98 @@
-"""Read the current household data needed for imports and direct invitations."""
+"""Read Stock Manager households using service credentials and UUID subjects."""
 
-from asyncio import gather
-from typing import Annotated, Literal
+import asyncio
+import logging
+from typing import Annotated
 
+import httpx
 from fastapi import Request
-from pydantic import BaseModel, Field, TypeAdapter, ValidationError
+from pydantic import BaseModel, Field, StringConstraints, TypeAdapter, ValidationError
 
-from pet_manager.api.auth import AccountIdentity, AccountService, account_service_unavailable
+from pet_manager.api.account_client import Name, PositiveID, Subject, read_json
+from pet_manager.api.auth import AccountIdentity
 from pet_manager.api.errors import APIError
-from pet_manager.api.space_services import MAX_ID
-from pet_manager.api.spaces import Color, MemberName, SpaceName
 
-PositiveID = Annotated[int, Field(strict=True, ge=1, le=MAX_ID)]
+logger = logging.getLogger(__name__)
+
+
+class StockMember(BaseModel):
+    account_id: Subject
+    name: Name
+    color: Annotated[str, StringConstraints(pattern="^#[0-9A-Fa-f]{6}$")]
 
 
 class StockSpace(BaseModel):
     id: PositiveID
-    kind: Literal["personal", "shared"]
-    name: SpaceName
-    member_id: PositiveID
-    member_count: Annotated[int, Field(strict=True, ge=1)]
-    can_remove: Annotated[bool, Field(strict=True)]
+    name: Annotated[str, StringConstraints(min_length=1, max_length=100)]
+    members: Annotated[list[StockMember], Field(min_length=1)]
+
+    @property
+    def member_count(self):
+        return len(self.members)
 
 
-class StockMember(BaseModel):
-    account_id: PositiveID
-    name: MemberName
-    color: Color
+class StockResponse(BaseModel):
+    households: list[StockSpace]
 
 
-_space_list = TypeAdapter(list[StockSpace])
-_member_list = TypeAdapter(list[StockMember])
+_response = TypeAdapter(StockResponse)
+
+
+def stock_manager_unavailable() -> APIError:
+    return APIError(503, "stock_manager_unavailable", "Stock Manager could not provide households")
+
+
+class HouseholdClient:
+    def __init__(self, client, url, key):
+        self.client = client
+        self.url = url
+        self.key = key
+        self.slots = asyncio.Semaphore(5)
+
+    async def list_for(self, subject):
+        if self.url is None:
+            return {}
+        try:
+            async with asyncio.timeout(5), self.slots:
+                response = await self.client.post(
+                    str(self.url) + "/api/internal/households/list",
+                    headers={"Authorization": b"Bearer " + self.key},
+                    json={"account_id": subject},
+                )
+        except (TimeoutError, httpx.HTTPError, httpx.InvalidURL):
+            logger.warning("Stock Manager household request failed")
+            raise stock_manager_unavailable() from None
+        if response.status_code != 200:
+            logger.warning("Stock Manager household request returned HTTP %d", response.status_code)
+            raise stock_manager_unavailable()
+        try:
+            payload = _response.validate_python(read_json(response), strict=True)
+        except ValidationError:
+            raise stock_manager_unavailable() from None
+        households = {}
+        for space in payload.households:
+            members = {member.account_id for member in space.members}
+            if space.id in households or len(members) != len(space.members) or subject not in members:
+                raise stock_manager_unavailable()
+            households[space.id] = space
+        return households
 
 
 class StockHouseholds:
     def __init__(self, request: Request, account: AccountIdentity):
-        self._service: AccountService = request.app.state.account_service
-        self._token = request.headers["Authorization"].partition(" ")[2]
-        self._account_id = account.id
+        self.service = request.app.state.stock_households
+        self.subject = account.subject
 
-    async def spaces(self) -> dict[int, StockSpace]:
-        payload = await self._service.household_data(self._token)
-        rows = _validated_rows(_space_list, payload, "id")
-        return {space.id: space for space in rows if space.kind == "shared"}
+    async def spaces(self):
+        return await self.service.list_for(self.subject)
 
-    async def members(self, source_id: int) -> dict[int, StockMember] | None:
-        payload = await self._service.household_data(self._token, source_id)
-        if payload is None:
-            return None
-        rows = _validated_rows(_member_list, payload, "account_id")
-        result = {member.account_id: member for member in rows}
-        if self._account_id not in result:
-            raise account_service_unavailable()
-        return result
+    async def members(self, source_id):
+        space = (await self.spaces()).get(source_id)
+        return {member.account_id: member for member in space.members} if space else None
 
-    async def import_sources(self, ids: list[int]) -> dict[int, tuple[StockSpace, StockMember]]:
+    async def import_sources(self, ids):
         spaces = await self.spaces()
-        candidates = [spaces[space_id] for space_id in ids if space_id in spaces]
-        # Collect all results so a failed request cannot leave upstream tasks running.
-        member_lists = await gather(*(self.members(space.id) for space in candidates), return_exceptions=True)
-        for result in member_lists:
-            if isinstance(result, APIError) and result.code == "session_invalid":
-                raise result
-        imported = {}
-        for space, result in zip(candidates, member_lists, strict=True):
-            if isinstance(result, BaseException):
-                raise result
-            if result is not None:
-                imported[space.id] = (space, result[self._account_id])
-        return imported
-
-
-def _validated_rows(adapter: TypeAdapter, payload: object, key: str) -> list:
-    try:
-        rows = adapter.validate_python(payload, strict=True)
-    except ValidationError:
-        raise account_service_unavailable() from None
-    if len({getattr(row, key) for row in rows}) != len(rows):
-        raise account_service_unavailable()
-    return rows
+        return {
+            space.id: (space, next(member for member in space.members if member.account_id == self.subject))
+            for space_id in ids if (space := spaces.get(space_id)) is not None
+        }

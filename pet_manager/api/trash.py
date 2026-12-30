@@ -14,7 +14,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import aliased
 
 from pet_manager.api import space_services as spaces
-from pet_manager.api.errors import APIError
+from pet_manager.api.errors import APIError, sanitized_stack
 from pet_manager.api.idempotency import WriteRoute, retryable
 from pet_manager.api.models import ActivityLog, Member, SpaceScoped, utcnow
 from pet_manager.api.space_scope import SpaceSession, across_spaces, current_space, use_space
@@ -185,8 +185,9 @@ def purge_trash(engine: Engine) -> None:
         while True:
             try:
                 rows = _expired_batch(engine, entry.model, cutoff, after)
-            except Exception:
-                logger.exception("Could not find expired trash for kind %s", kind)
+            except Exception as exc:
+                logger.error("Could not find expired trash for kind %s: %s%s",
+                             kind, type(exc).__name__, sanitized_stack(exc))
                 break
             if not rows:
                 break
@@ -194,5 +195,6 @@ def purge_trash(engine: Engine) -> None:
             for space_id, batch in groupby(rows, key=lambda row: row.space_id):
                 try:
                     _purge_space(engine, entry.model, space_id, [row.id for row in batch], cutoff)
-                except Exception:
-                    logger.exception("Could not purge expired trash for kind %s in space %d", kind, space_id)
+                except Exception as exc:
+                    logger.error("Could not purge expired trash for kind %s in space %d: %s%s",
+                                 kind, space_id, type(exc).__name__, sanitized_stack(exc))

@@ -93,8 +93,6 @@ paths:
                 imported: true
         '401':
           $ref: '#/components/responses/SessionInvalid'
-        '503':
-          $ref: '#/components/responses/AccountServiceUnavailable'
     post:
       tags:
       - Spaces / 空间
@@ -198,8 +196,6 @@ paths:
                     code: idempotency_key_reused
                     params: {}
                     detail: Key already used for another request
-        '503':
-          $ref: '#/components/responses/AccountServiceUnavailable'
   /api/spaces/{space_id}:
     patch:
       tags:
@@ -318,8 +314,6 @@ paths:
                     code: idempotency_key_reused
                     params: {}
                     detail: Key already used for another request
-        '503':
-          $ref: '#/components/responses/AccountServiceUnavailable'
   /api/spaces/import-candidates:
     get:
       tags:
@@ -360,7 +354,7 @@ paths:
         '401':
           $ref: '#/components/responses/SessionInvalid'
         '503':
-          $ref: '#/components/responses/AccountServiceUnavailable'
+          $ref: '#/components/responses/StockManagerUnavailable'
   /api/spaces/import:
     post:
       tags:
@@ -489,7 +483,7 @@ paths:
                     params: {}
                     detail: Key already used for another request
         '503':
-          $ref: '#/components/responses/AccountServiceUnavailable'
+          $ref: '#/components/responses/StockManagerUnavailable'
   /api/spaces/join:
     post:
       tags:
@@ -591,8 +585,6 @@ paths:
                     code: idempotency_key_reused
                     params: {}
                     detail: Key already used for another request
-        '503':
-          $ref: '#/components/responses/AccountServiceUnavailable'
   /api/spaces/{space_id}/leave:
     post:
       tags:
@@ -710,8 +702,6 @@ paths:
                     code: idempotency_key_reused
                     params: {}
                     detail: Key already used for another request
-        '503':
-          $ref: '#/components/responses/AccountServiceUnavailable'
   /api/spaces/{space_id}/members/{member_id}:
     delete:
       tags:
@@ -719,9 +709,9 @@ paths:
       operationId: removeMember
       summary: Remove a member / 移除成员
       description: |
-        Get a confirmation from stock_manager first (`POST /api/account/confirmations`). The password is never sent here. stock_manager is not affected. Unused codes this person created stop working. A code created by someone else works for anyone who has it, so after a removal the app should offer to review pending codes.
+        Get a confirmation code from the account service first (`POST /v1/confirmations`). The password is never sent here. stock_manager is not affected. Unused codes this person created stop working. A code created by someone else works for anyone who has it, so after a removal the app should offer to review pending codes.
 
-        先向 stock_manager 要确认凭证（`POST /api/account/confirmations`），密码不发到这里。stock_manager 的家庭不受影响。对方生成的、还没用的邀请码全部失效。别人生成的邀请码谁拿到都能用，所以移除后 app 应该提示检查还没用的邀请码。
+        先向账号服务要确认码（`POST /v1/confirmations`），密码不发到这里。stock_manager 的家庭不受影响。对方生成的、还没用的邀请码全部失效。别人生成的邀请码谁拿到都能用，所以移除后 app 应该提示检查还没用的邀请码。
       parameters:
       - name: space_id
         in: path
@@ -750,11 +740,21 @@ paths:
         required: true
         schema:
           type: string
+          pattern: ^[A-Za-z0-9_-]{43}$
         description: |
-          The confirmation from stock_manager.
+          The confirmation code returned by the account service.
 
-          stock_manager 返回的确认凭证。
-      - $ref: '#/components/parameters/IdempotencyKey'
+          账号服务返回的确认码。
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: |
+          A new lowercase UUID per write. Send the same one when retrying. Kept for 7 days. A replayed response has the header `Idempotency-Replayed: true`.
+
+          每次写入用一个新的小写 UUID，重试时用同一个。保留 7 天。重放的返回带有 `Idempotency-Replayed: true`。
       responses:
         '204':
           description: |
@@ -890,7 +890,7 @@ paths:
                 items:
                   $ref: '#/components/schemas/InviteCandidate'
               example:
-              - account_id: 58
+              - account_id: 048c3b53-8095-4191-9ef1-2dc4183cba12
                 name: Mei
                 color: '#FF9500'
                 invite_id: null
@@ -927,7 +927,7 @@ paths:
                     params: {}
                     detail: No stock_manager household to invite from
         '503':
-          $ref: '#/components/responses/AccountServiceUnavailable'
+          $ref: '#/components/responses/StockManagerUnavailable'
   /api/spaces/{space_id}/invites:
     get:
       tags:
@@ -978,7 +978,7 @@ paths:
               - id: 7
                 type: member
                 status: pending
-                account_id: 58
+                account_id: 048c3b53-8095-4191-9ef1-2dc4183cba12
                 name: Mei
                 color: '#FF9500'
                 code: null
@@ -1004,8 +1004,6 @@ paths:
                     code: space_not_found
                     params: {}
                     detail: Space not found
-        '503':
-          $ref: '#/components/responses/AccountServiceUnavailable'
     post:
       tags:
       - Invitations / 邀请
@@ -1041,9 +1039,8 @@ paths:
                   account_ids:
                     type: array
                     items:
-                      type: integer
-                      minimum: 1
-                      maximum: 2147483647
+                      type: string
+                      format: uuid
                     minItems: 1
                     maxItems: 50
                     uniqueItems: true
@@ -1064,7 +1061,7 @@ paths:
                 value:
                   type: members
                   account_ids:
-                  - 58
+                  - 048c3b53-8095-4191-9ef1-2dc4183cba12
               code:
                 value:
                   type: code
@@ -1151,7 +1148,7 @@ paths:
                     code: invite_target_invalid
                     params:
                       account_ids:
-                      - 99
+                      - 048c3b53-8095-4191-9ef1-2dc4183cba12
                     detail: Some accounts cannot be invited
                 validation_error:
                   value:
@@ -1164,7 +1161,7 @@ paths:
                         type: string_too_short
                     detail: Invalid request
         '503':
-          $ref: '#/components/responses/AccountServiceUnavailable'
+          $ref: '#/components/responses/StockManagerUnavailable'
   /api/spaces/{space_id}/invites/{invite_id}:
     delete:
       tags:
@@ -1262,8 +1259,6 @@ paths:
                     code: idempotency_key_reused
                     params: {}
                     detail: Key already used for another request
-        '503':
-          $ref: '#/components/responses/AccountServiceUnavailable'
   /api/invitations:
     get:
       tags:
@@ -1294,8 +1289,6 @@ paths:
                 created_at: '2026-12-25T06:30:00Z'
         '401':
           $ref: '#/components/responses/SessionInvalid'
-        '503':
-          $ref: '#/components/responses/AccountServiceUnavailable'
   /api/invitations/{invitation_id}/accept:
     post:
       tags:
@@ -1394,8 +1387,6 @@ paths:
                     code: idempotency_key_reused
                     params: {}
                     detail: Key already used for another request
-        '503':
-          $ref: '#/components/responses/AccountServiceUnavailable'
   /api/invitations/{invitation_id}/decline:
     post:
       tags:
@@ -1477,8 +1468,6 @@ paths:
                     code: idempotency_key_reused
                     params: {}
                     detail: Key already used for another request
-        '503':
-          $ref: '#/components/responses/AccountServiceUnavailable'
   /api/members:
     get:
       tags:
@@ -1557,8 +1546,6 @@ paths:
                     code: space_required
                     params: {}
                     detail: X-Space-Id is required
-        '503':
-          $ref: '#/components/responses/AccountServiceUnavailable'
   /api/members/{member_id}:
     patch:
       tags:
@@ -1710,8 +1697,6 @@ paths:
                     code: idempotency_key_reused
                     params: {}
                     detail: Key already used for another request
-        '503':
-          $ref: '#/components/responses/AccountServiceUnavailable'
   /api/household-settings:
     get:
       tags:
@@ -1782,8 +1767,6 @@ paths:
                     code: space_required
                     params: {}
                     detail: X-Space-Id is required
-        '503':
-          $ref: '#/components/responses/AccountServiceUnavailable'
     patch:
       tags:
       - Household / 家庭
@@ -1902,8 +1885,6 @@ paths:
                     code: idempotency_key_reused
                     params: {}
                     detail: Key already used for another request
-        '503':
-          $ref: '#/components/responses/AccountServiceUnavailable'
   /api/activity:
     get:
       tags:
@@ -2009,8 +1990,6 @@ paths:
                         - limit
                         type: less_than_equal
                     detail: Invalid request
-        '503':
-          $ref: '#/components/responses/AccountServiceUnavailable'
   /api/trash:
     get:
       tags:
@@ -2076,8 +2055,6 @@ paths:
                     code: space_required
                     params: {}
                     detail: X-Space-Id is required
-        '503':
-          $ref: '#/components/responses/AccountServiceUnavailable'
   /api/trash/{kind}/{record_id}/restore:
     post:
       tags:
@@ -2180,17 +2157,15 @@ paths:
                     code: idempotency_key_reused
                     params: {}
                     detail: Key already used for another request
-        '503':
-          $ref: '#/components/responses/AccountServiceUnavailable'
 components:
   securitySchemes:
     session:
       type: http
       scheme: bearer
       description: |
-        The session token issued by stock_manager.
+        The session token issued by Pet Manager.
 
-        stock_manager 签发的登录令牌。
+        Pet Manager 签发的登录令牌。
   parameters:
     SpaceId:
       name: X-Space-Id
@@ -2233,9 +2208,9 @@ components:
                 detail: Missing, invalid or expired session
     AccountServiceUnavailable:
       description: |
-        stock_manager cannot be reached. Stay signed in and try again later.
+        The account service cannot be reached. Stay signed in and try again later.
 
-        连不上 stock_manager。保持登录，稍后再试。
+        连不上账号服务。保持登录，稍后再试。
       content:
         application/json:
           schema:
@@ -2246,6 +2221,21 @@ components:
                 code: account_service_unavailable
                 params: {}
                 detail: The account service cannot be reached
+    StockManagerUnavailable:
+      description: |
+        Stock Manager could not provide its households. Local requests still work.
+
+        Stock Manager 暂时不能提供家庭列表。本地操作照常进行。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            stock_manager_unavailable:
+              value:
+                code: stock_manager_unavailable
+                params: {}
+                detail: Stock Manager could not provide households
   schemas:
     Error:
       type: object
@@ -2423,9 +2413,8 @@ components:
       type: object
       properties:
         account_id:
-          type: integer
-          minimum: 1
-          maximum: 2147483647
+          type: string
+          format: uuid
         name:
           type: string
           minLength: 1
@@ -2468,8 +2457,9 @@ components:
             只列出待处理的邀请。
         account_id:
           type:
-          - integer
+          - string
           - 'null'
+          format: uuid
         name:
           type:
           - string

@@ -1,313 +1,271 @@
+"""Account synchronization and deletion scheduling through the new contract."""
+
 import asyncio
-import json
 from datetime import datetime, timedelta
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy import event, insert, select
 
-from pet_manager.api import account_cleanup_job as job, main
-from pet_manager.api.auth import AccountService, stock_manager_account_url
-from pet_manager.api.models import Base, MissingAccount, Space
-
-_NOW = datetime(2026, 12, 27, 19)
-_KEY = b"k" * 36
-_ENDPOINT = httpx.URL("https://stock.test/internal%2Fprefix/api/account")
+from conftest import SERVICE_ID, seed_account, subject
+from pet_manager.api import account_sync
+from pet_manager.api.models import Account, AccountSession, DeletedSubject, Member, Space
+from test_auth import active, bearer, change_hint, clock as clock, local_api as local_api
+from test_auth import login, response_check, run_on_app, upstream as upstream
+from test_spaces import data, error
 
 
-def _seed(engine, count, *, waiting=True):
-    with engine.begin() as connection:
-        if count:
-            connection.execute(insert(Space), [
-                {"id": number, "kind": "personal", "name": "Private", "created_by_account_id": number}
-                for number in range(1, count + 1)
-            ])
-        if waiting:
-            connection.execute(insert(MissingAccount), [
-                {"account_id": 1, "first_missing_at": _NOW - timedelta(days=1)},
-                {"account_id": 9001, "first_missing_at": _NOW - timedelta(days=3)},
-            ])
+def test_empty_sync_probes_public_config_and_health_expires(local_api, clock, upstream):
+    sync = local_api.app.state.account_sync
+    assert local_api.get("/api/health/account-sync").status_code == 200
+    run_on_app(local_api, sync.poll_once)
+    assert upstream.calls[0].url.path == "/v1/config"
+    assert sync.last_success == clock()
+    clock.advance(minutes=10)
+    response = local_api.get("/api/health/account-sync")
+    assert response.status_code == 200
+    response_check(response)
+    clock.advance(microseconds=1)
+    response = local_api.get("/api/health/account-sync")
+    error(response, 503, "account_sync_stale")
+    response_check(response)
+    upstream.reply = lambda *_: httpx.Response(200, json={
+        "service_id": subject(1), "client_iterations": 600000, "email_verification": False,
+    })
+    run_on_app(local_api, sync.poll_once)
+    assert not sync.healthy()
+    upstream.reply = None
+    run_on_app(local_api, sync.poll_once)
+    assert sync.healthy()
 
 
-def _snapshot(engine):
-    with engine.connect() as connection:
-        return {
-            table.name: connection.execute(select(table).order_by(*table.primary_key.columns)).all()
-            for table in Base.metadata.sorted_tables
-        }
+@pytest.mark.parametrize("fault", ["unknown", "empty", "duplicate", "extra", "500", "disconnect", "wrong", "bad"])
+def test_unusable_status_never_revokes_or_erases(
+    local_api, migrated_database, upstream, clock, caplog, fault,
+):
+    token = login(local_api).json()["token"]
+    sync = local_api.app.state.account_sync
+    deleted = {"account_id": subject(1), "state": "deleted"}
 
-
-def _waiting(engine):
-    with engine.connect() as connection:
-        return dict(connection.execute(select(MissingAccount.account_id, MissingAccount.first_missing_at)).all())
-
-
-async def _run(engine, respond, *, stop=None):
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond), trust_env=False) as client:
-        await job.run_account_cleanup(
-            engine, AccountService(client, _ENDPOINT), _KEY, _NOW, stop or asyncio.Event(),
-        )
-
-
-@pytest.mark.parametrize("fault", [
-    301, 307, 401, 404, 422, 500, 503, "timeout", "disconnect", "bad_json", "not_object",
-    "missing_field", "not_array", "bool", "string", "float", "repeated", "unrequested",
-    "duplicate_field", "nan",
-])
-def test_invalid_account_check_never_changes_data(migrated_database, caplog, fault):
-    _seed(migrated_database, 5)
-    before = _snapshot(migrated_database)
-    payload = {
-        "bad_json": b'{"existing":[2,3,4,5]',
-        "not_object": b'[2,3,4,5]',
-        "missing_field": b'{}',
-        "not_array": b'{"existing":{}}',
-        "bool": b'{"existing":[true,2,3,4,5]}',
-        "string": b'{"existing":["2",3,4,5]}',
-        "float": b'{"existing":[2.0,3,4,5]}',
-        "repeated": b'{"existing":[2,2,3,4,5]}',
-        "unrequested": b'{"existing":[2,3,4,5,91827]}',
-        "duplicate_field": b'{"existing":[1,2,3,4,5],"existing":[2,3,4,5]}',
-        "nan": b'{"existing":[2,3,4,5],"ignored":NaN}',
-    }
-    calls = []
-
-    def respond(request):
-        calls.append(request)
-        diagnostic = f"{_KEY.decode()} 91827 Private"
-        if isinstance(fault, int):
-            return httpx.Response(fault, text=diagnostic, headers={"Location": "/wrong-endpoint"})
-        if fault == "timeout":
-            raise httpx.ReadTimeout(diagnostic, request=request)
+    def response(request, _body):
         if fault == "disconnect":
-            raise httpx.ConnectError(diagnostic, request=request)
-        return httpx.Response(200, content=payload[fault])
+            raise httpx.ReadError(subject(1), request=request)
+        if fault == "500":
+            return httpx.Response(500)
+        entries = {
+            "unknown": [{"account_id": subject(1), "state": "unknown"}], "empty": [],
+            "duplicate": [deleted, deleted], "extra": [deleted, active(3, 2)], "wrong": [deleted],
+            "bad": [active(1, True)],
+        }[fault]
+        return httpx.Response(200, json={
+            "service_id": subject(77) if fault == "wrong" else SERVICE_ID, "accounts": entries,
+        })
 
-    asyncio.run(_run(migrated_database, respond))
-    assert len(calls) == 1
-    assert _snapshot(migrated_database) == before
-    assert "check discarded" in caplog.text
-    assert _KEY.decode() not in caplog.text and "91827" not in caplog.text and "Private" not in caplog.text
-
-
-@pytest.mark.parametrize("fault_second_batch", [False, True])
-def test_account_check_batches_and_releases_database(migrated_database, fault_second_batch, monkeypatch):
-    _seed(migrated_database, 501)
-    before = _snapshot(migrated_database)
-    expected = (
-        [list(range(1, 501)), [501]],
-        {1: _NOW - timedelta(days=1), 501: _NOW},
-    )
-    requests = []
-    checked_out = set()
-
-    def checkout(connection, _record, _proxy):
-        checked_out.add(id(connection))
-
-    def checkin(connection, _record):
-        checked_out.remove(id(connection))
-
-    def respond(request):
-        assert request.method == "POST"
-        assert request.url.raw_path == b"/internal%2Fprefix/api/internal/accounts/exists"
-        assert request.headers["Authorization"].encode() == b"Bearer " + _KEY
-        assert not checked_out
-        ids = json.loads(request.content)["account_ids"]
-        requests.append(ids)
-        if fault_second_batch and len(requests) == 2:
-            return httpx.Response(503)
-        found = json.dumps([value for value in ids if value not in (1, 501)])
-        return httpx.Response(200, content=f'{{"existing":{found},"future":{{"existing":0,"existing":1}}}}')
-
-    async def no_delete(_engine, ids, _now, _stop):
-        assert ids == [1]
-
-    monkeypatch.setattr(job, "clean_confirmed", no_delete)
-    event.listen(migrated_database, "checkout", checkout)
-    event.listen(migrated_database, "checkin", checkin)
-    try:
-        asyncio.run(_run(migrated_database, respond))
-    finally:
-        event.remove(migrated_database, "checkout", checkout)
-        event.remove(migrated_database, "checkin", checkin)
-    assert requests == expected[0]
-    if fault_second_batch:
-        assert _snapshot(migrated_database) == before
-    else:
-        assert _waiting(migrated_database) == expected[1]
+    upstream.reply = response
+    run_on_app(local_api, sync.poll_once)
+    account, = data(migrated_database, Account)
+    assert account.state == "active" and account.session_version == 1
+    assert len(data(migrated_database, Space)) == len(data(migrated_database, Member)) == 1
+    assert len(data(migrated_database, AccountSession)) == 1
+    assert local_api.get("/api/account", headers=bearer(token)).status_code == 200
+    assert sync.last_success == (clock() if fault == "unknown" else None)
+    assert subject(1) not in caplog.text
 
 
-@pytest.mark.parametrize(("total", "missing", "blocked"), [
-    (3, 3, True), (4, 3, False), (20, 4, False), (19, 4, True), (20, 5, True),
-])
-def test_account_cleanup_safety_limits(migrated_database, caplog, total, missing, blocked):
-    _seed(migrated_database, total)
-    before = _snapshot(migrated_database)
-    asyncio.run(_run(migrated_database, lambda _: httpx.Response(
-        200, json={"existing": list(range(missing + 1, total + 1))},
-    )))
-    if blocked:
-        assert "safety stop" in caplog.text
-        assert _snapshot(migrated_database) == before
-    else:
-        assert set(_waiting(migrated_database)) == set(range(2, missing + 1))
-        with migrated_database.connect() as connection:
-            assert connection.scalar(select(Space.id).where(Space.id == 1)) is None
+def test_sync_never_regresses_version_or_reactivates_deleted_account(
+    local_api, migrated_database, upstream, clock, caplog,
+):
+    token = login(local_api).json()["token"]
+    sync = local_api.app.state.account_sync
+    upstream.statuses[subject(1)] = active(1, 2)
+    run_on_app(local_api, sync.poll_once)
+    error(local_api.get("/api/account", headers=bearer(token)), 401, "session_invalid")
+    upstream.statuses[subject(1)] = active(1, 1)
+    run_on_app(local_api, sync.poll_once)
+    assert "regressed twice" not in caplog.text
+    run_on_app(local_api, sync.poll_once)
+    assert "regressed twice for local account 1" in caplog.text
+    assert data(migrated_database, Account)[0].session_version == 2
+
+    upstream.statuses[subject(1)] = {"account_id": subject(1), "state": "deleted"}
+    run_on_app(local_api, sync.poll_once)
+    first = clock()
+    assert data(migrated_database, Account)[0].deleted_seen_at == first
+    clock.advance(hours=19)
+    run_on_app(local_api, sync.poll_once)
+    assert data(migrated_database, Account)[0].deleted_seen_at == first
+    upstream.statuses[subject(1)] = active(1, 2)
+    run_on_app(local_api, sync.poll_once)
+    row, = data(migrated_database, Account)
+    assert row.state == "deleted" and row.deleted_seen_at is None
+    assert "returned active for deleted local account 1" in caplog.text
+    upstream.statuses[subject(1)] = {"account_id": subject(1), "state": "deleted"}
+    run_on_app(local_api, sync.poll_once)
+    assert data(migrated_database, Account)[0].deleted_seen_at == clock()
+    assert subject(1) not in caplog.text
 
 
-def test_no_account_candidates_prunes_stale_waiting_without_http(migrated_database):
-    _seed(migrated_database, 0)
-    asyncio.run(_run(migrated_database, lambda _: pytest.fail("Unexpected upstream request")))
-    assert not _waiting(migrated_database)
-
-
-def test_invalid_local_account_is_fail_closed(migrated_database, caplog):
+def test_status_batches_limit_and_freshness_requires_every_batch(
+    local_api, migrated_database, upstream, clock,
+):
     with migrated_database.begin() as connection:
-        connection.execute(insert(Space).values(kind="personal", name="Private", created_by_account_id=0))
-    before = _snapshot(migrated_database)
-    asyncio.run(_run(migrated_database, lambda _: pytest.fail("Unexpected upstream request")))
-    assert _snapshot(migrated_database) == before
-    assert "local account IDs are invalid" in caplog.text
+        for account_id in range(1, 502):
+            seed_account(connection, account_id)
+    batches = []
+
+    def respond(_request, body):
+        batches.append(body["account_ids"])
+        if len(body["account_ids"]) != 500:
+            return httpx.Response(500)
+        return httpx.Response(200, json={
+            "service_id": SERVICE_ID,
+            "accounts": [{"account_id": value, "state": "unknown"} for value in body["account_ids"]],
+        })
+
+    upstream.reply = respond
+    sync = local_api.app.state.account_sync
+    run_on_app(local_api, sync.poll_once)
+    assert [len(chunk) for chunk in batches] == [500, 1]
+    assert sync.last_success is None
 
 
-def test_stop_during_upstream_cancels_query_without_writes(migrated_database):
-    _seed(migrated_database, 2)
-    before = _snapshot(migrated_database)
+def test_hint_queue_deduplicates_and_is_bounded(local_api, migrated_database, caplog):
+    with migrated_database.begin() as connection:
+        seed_account(connection, 1)
+        seed_account(connection, 2)
+    sync = local_api.app.state.account_sync
+    sync._queue = asyncio.Queue(maxsize=1)
+    assert change_hint(local_api, 1).status_code == 202
+    assert change_hint(local_api, 1).status_code == 202
+    assert "queue is full" not in caplog.text
+    assert change_hint(local_api, 2).status_code == 202
+    assert sync._queue.qsize() == 1 and "queue is full" in caplog.text
+    run_on_app(local_api, sync.process_hint)
+    assert sync._queue.empty()
 
-    async def scenario():
-        responding = asyncio.Event()
-        cancelled = asyncio.Event()
+
+@pytest.mark.parametrize("fault", ["unknown", "active", "failure", "young", "guardrail", "second-batch", "deleted"])
+def test_cleanup_requires_explicit_fresh_deletion_and_age(
+    local_api, migrated_database, upstream, clock, monkeypatch, fault,
+):
+    amount = 4 if fault == "guardrail" else 2 if fault == "second-batch" else 1
+    with migrated_database.begin() as connection:
+        for number in range(1, amount + 1):
+            seed_account(connection, number, state="deleted",
+                         deleted_seen_at=clock() - timedelta(hours=19 if fault == "young" else 21))
+
+    def respond(_request, body):
+        if fault == "failure" or (fault == "second-batch" and body["account_ids"] == [subject(2)]):
+            return httpx.Response(500)
+        statuses = [
+            active(1, 1) if fault == "active" else
+            {"account_id": value, "state": "unknown" if fault == "unknown" else "deleted"}
+            for value in body["account_ids"]
+        ]
+        return httpx.Response(200, json={"service_id": SERVICE_ID, "accounts": statuses})
+
+    monkeypatch.setattr(account_sync, "BATCH_SIZE", 1)
+    upstream.reply = respond
+    run_on_app(local_api, local_api.app.state.account_sync.cleanup_once)
+    if fault == "deleted":
+        assert not data(migrated_database, Account)
+        assert [row.subject for row in data(migrated_database, DeletedSubject)] == [subject(1)]
+    else:
+        assert len(data(migrated_database, Account)) == amount
+        assert not data(migrated_database, DeletedSubject)
+    if fault == "active":
+        assert data(migrated_database, Account)[0].deleted_seen_at is None
+    if fault == "young":
+        assert not upstream.calls
+
+
+def test_cleanup_and_poll_schedulers_run_without_real_delays(migrated_database, clock, upstream, monkeypatch, caplog):
+    async def run():
+        sync = account_sync.AccountSync(migrated_database, upstream, clock)
         stop = asyncio.Event()
+        delays = []
+        calls = []
 
-        async def respond(_request):
-            responding.set()
-            try:
-                await asyncio.Future()
-            finally:
-                cancelled.set()
-
-        task = asyncio.create_task(_run(migrated_database, respond, stop=stop))
-        await asyncio.wait_for(responding.wait(), 3)
-        stop.set()
-        await asyncio.wait_for(task, 3)
-        assert cancelled.is_set()
-        await _run(migrated_database, lambda _: pytest.fail("Request after shutdown"), stop=stop)
-
-    asyncio.run(scenario())
-    assert _snapshot(migrated_database) == before
-
-
-@pytest.mark.parametrize(("stamp", "expected"), [
-    ("2026-12-27T18:59:59.999999", datetime(2026, 12, 27, 19)),
-    ("2026-12-27T19:00:00", datetime(2026, 12, 28, 19)),
-    ("2026-12-27T20:00:00+01:00", datetime(2026, 12, 28, 19)),
-    ("2026-12-31T22:00:00Z", datetime(2027, 1, 1, 19)),
-])
-def test_next_nightly_run(stamp, expected):
-    assert job.next_cleanup_at(datetime.fromisoformat(stamp)) == expected
-
-
-def test_nightly_waits_and_runs_the_next_day_after_failure(monkeypatch, caplog):
-    times = iter((_NOW - timedelta(minutes=10), _NOW, _NOW, _NOW + timedelta(days=1)))
-    runs = []
-    waits = []
-
-    async def scenario():
-        stop = asyncio.Event()
-
-        async def elapsed(awaitable, *, timeout):
-            awaitable.close()
-            waits.append(timeout)
+        async def elapsed(waitable, *, timeout):
+            waitable.close()
+            delays.append(timeout)
+            clock.advance(seconds=timeout)
             raise TimeoutError
 
-        async def run(_engine, _accounts, _key, now, _stop):
-            assert len(waits) == len(runs) + 1
-            runs.append(now)
-            if len(runs) == 1:
-                raise ValueError(_KEY.decode())
+        async def poll():
+            calls.append("poll")
+            if calls.count("poll") == 2:
+                stop.set()
+
+        async def cleanup():
+            calls.append("cleanup")
+            if calls.count("cleanup") == 1:
+                raise RuntimeError("private")
             stop.set()
 
-        monkeypatch.setattr(job, "utcnow", lambda: next(times))
-        monkeypatch.setattr(job.asyncio, "wait_for", elapsed)
-        monkeypatch.setattr(job, "run_account_cleanup", run)
-        await job.nightly_account_cleanup(object(), object(), _KEY, stop)
+        monkeypatch.setattr(account_sync.asyncio, "wait_for", elapsed)
+        monkeypatch.setattr(sync, "poll_once", poll)
+        monkeypatch.setattr(sync, "cleanup_once", cleanup)
+        await sync.poll_forever(stop)
+        stop.clear()
+        clock.now = datetime(2026, 1, 1, 19)
+        await sync.cleanup_forever(stop)
+        assert delays == [60, 60, 0, 86400]
+        assert calls == ["poll", "poll", "cleanup", "cleanup"]
 
-    asyncio.run(scenario())
-    assert runs == [_NOW, _NOW + timedelta(days=1)]
-    assert waits == [600, 86400]
-    assert "Nightly account cleanup failed: ValueError" in caplog.text
-    assert _KEY.decode() not in caplog.text
-
-
-def test_stopping_while_waiting_runs_no_cleanup(monkeypatch):
-    async def scenario():
-        stop = asyncio.Event()
-        started = asyncio.Event()
-        real_wait = asyncio.wait_for
-
-        async def signal(awaitable, *, timeout):
-            started.set()
-            return await real_wait(awaitable, timeout)
-
-        monkeypatch.setattr(job.asyncio, "wait_for", signal)
-        monkeypatch.setattr(job, "run_account_cleanup", lambda *_: pytest.fail("Unexpected cleanup"))
-        waiting = asyncio.create_task(job.nightly_account_cleanup(object(), object(), _KEY, stop))
-        await real_wait(started.wait(), 3)
-        stop.set()
-        await real_wait(waiting, 3)
-
-    asyncio.run(scenario())
+    asyncio.run(run())
+    assert "Nightly account cleanup failed: RuntimeError" in caplog.text
 
 
-@pytest.mark.parametrize("value", [None, "", "   "])
-def test_disabled_cleanup_logs_once_and_api_starts(app, monkeypatch, caplog, value):
-    if value is not None:
-        monkeypatch.setenv("STOCK_MANAGER_SERVICE_KEY", value)
-    monkeypatch.setattr(main, "nightly_account_cleanup", lambda *_: pytest.fail("Scheduled without a key"))
-    with TestClient(app) as client:
-        assert client.get("/health").status_code == 200
-    assert caplog.text.count("Nightly account cleanup is disabled") == 1
+@pytest.mark.parametrize("loop", ["poll_forever", "hints_forever", "cleanup_forever"])
+@pytest.mark.parametrize("turns", range(10))
+def test_shutdown_racing_with_account_status_response(migrated_database, clock, monkeypatch, loop, turns):
+    from conftest import NOTIFY_KEYS
+    from pet_manager.api.main import create_app
 
+    async def dormant(self, stop=None):
+        await (stop if stop is not None else asyncio.Event()).wait()
 
-@pytest.mark.parametrize("same", [False, True])
-def test_invalid_service_key_rejects_startup_without_echo(app, monkeypatch, same):
-    value = "s" * (32 if same else 31)
-    monkeypatch.setenv("STOCK_MANAGER_SERVICE_KEY", value)
-    monkeypatch.setenv("STOCK_MANAGER_CONFIRMATION_KEY", "s" * 32)
-    with pytest.raises(RuntimeError) as failure, TestClient(app):
-        pytest.fail("Started with an invalid key")
-    assert value not in str(failure.value)
-    assert ("different" if same else "32 bytes") in str(failure.value)
+    for name in ("poll_forever", "hints_forever", "cleanup_forever"):
+        if name != loop:
+            monkeypatch.setattr(account_sync.AccountSync, name, dormant)
 
+    clock.now = datetime(2026, 8, 8, 19)
+    with migrated_database.begin() as connection:
+        if loop == "cleanup_forever":
+            seed_account(connection, 1, state="deleted", deleted_seen_at=clock() - timedelta(days=1))
+        else:
+            seed_account(connection, 1)
 
-def test_configured_cleanup_and_hourly_task_run_independently(app, monkeypatch):
-    monkeypatch.setenv("STOCK_MANAGER_SERVICE_KEY", "界" * 11)
-    monkeypatch.setenv("STOCK_MANAGER_URL", "https://stock.test/custom/api-base/")
-    assert stock_manager_account_url().raw_path == b"/custom/api-base/api/account"
+    async def run():
+        request_sent, release_response, response_sent = (asyncio.Event() for _ in range(3))
 
-    async def scenario():
-        nightly_waiting = asyncio.Event()
-        hourly_done = asyncio.Event()
-        nightly_done = asyncio.Event()
+        async def respond(request):
+            assert request.url.path == "/internal/v1/accounts/status"
+            request_sent.set()
+            await release_response.wait()
+            entry = {"account_id": subject(1), "state": "deleted"} if loop == "cleanup_forever" else active(1, 2)
+            response = httpx.Response(200, json={"service_id": SERVICE_ID, "accounts": [entry]})
+            response_sent.set()
+            return response
 
-        async def nightly(_engine, _accounts, key, stop):
-            assert key == ("界" * 11).encode("utf-8")
-            nightly_waiting.set()
-            await stop.wait()
-            nightly_done.set()
+        app = create_app(engine=migrated_database, clock=clock, transport=httpx.MockTransport(respond))
+        lifespan = app.router.lifespan_context(app)
+        await lifespan.__aenter__()
+        try:
+            async with asyncio.timeout(2):
+                if loop == "hints_forever":
+                    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://local.test") as api:
+                        hint = await api.post("/api/internal/account-changed", headers=bearer(NOTIFY_KEYS[0]),
+                                              json={"account_id": subject(1)})
+                    assert hint.status_code == 202
+                await request_sent.wait()
+                release_response.set()
+                await response_sent.wait()
+                for _ in range(turns):
+                    await asyncio.sleep(0)
+        finally:
+            release_response.set()
+            async with asyncio.timeout(2):
+                await lifespan.__aexit__(None, None, None)
 
-        async def hourly(_engine, stop):
-            await nightly_waiting.wait()
-            assert not stop.is_set()
-            hourly_done.set()
-            await stop.wait()
-
-        monkeypatch.setattr(main, "nightly_account_cleanup", nightly)
-        monkeypatch.setattr(main, "_prune_periodically", hourly)
-        async with app.router.lifespan_context(app):
-            await asyncio.wait_for(hourly_done.wait(), 3)
-            assert not nightly_done.is_set()
-        assert nightly_done.is_set()
-
-    asyncio.run(scenario())
+    asyncio.run(run())

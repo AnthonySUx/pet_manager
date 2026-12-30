@@ -1,3 +1,5 @@
+import logging
+import re
 from typing import Annotated
 
 import pytest
@@ -65,16 +67,39 @@ def test_validation_does_not_expose_request_values(app, client):
 
 
 def test_unexpected_error_is_logged_without_leaking_details(app, client, caplog):
+    subject = "f884729f-113a-495b-802e-a57407abf6fd"
+    token = "secret-test-token-12345678901234567890123456"
+
+    def fail():
+        private_diagnostic = f"private database diagnostic for subject {subject} with token {token}"
+        raise RuntimeError(private_diagnostic)
+
     @app.get("/crash")
     def crash():
-        raise RuntimeError("private database diagnostic")
+        fail()
 
     response = client.get("/crash")
     assert response.status_code == 500
     assert response.json() == {"code": "internal_error", "params": {}, "detail": "Internal server error"}
-    assert "private database diagnostic" not in response.text
-    assert "RuntimeError: private database diagnostic" in caplog.text
-    assert "Traceback" in caplog.text
+    assert "RuntimeError" in caplog.text
+    for function in ("crash", "fail"):
+        assert re.search(rf"test_api_error_contract\.py:\d+ in {function}\b", caplog.text)
+    for marker in ("private database diagnostic", subject, token):
+        assert marker not in response.text and marker not in caplog.text
+    assert "private_diagnostic" not in caplog.text
+    assert __file__ not in caplog.text
+    assert all(record.exc_info is None for record in caplog.records)
+
+
+def test_uvicorn_access_log_keeps_path_status_and_strips_query(app, caplog):
+    access = logging.getLogger("uvicorn.access")
+    original_filters = list(access.filters)
+    with caplog.at_level(logging.INFO, logger="uvicorn.access"), TestClient(app):
+        access.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:50000", "GET",
+                    "/health?key=query-private-value", "1.1", 200)
+    assert 'GET /health HTTP/1.1" 200' in caplog.text
+    assert "query-private-value" not in caplog.text
+    assert access.filters == original_filters
 
 
 @pytest.mark.parametrize("enabled", [False, True])

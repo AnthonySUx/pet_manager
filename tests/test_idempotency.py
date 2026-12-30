@@ -163,7 +163,8 @@ def test_missing_account_is_a_programming_error(write_client, key, migrated_data
     response = write(write_client, {"Idempotency-Key": key["Idempotency-Key"]})
     assert response.status_code == 500
     assert response.json()["code"] == "internal_error"
-    assert "Idempotent writes require an integer db.info['account_id']" in caplog.text
+    assert "Unexpected RuntimeError" in caplog.text
+    assert "db.info" not in caplog.text
     assert count(migrated_database) == count(migrated_database, WriteReceipt) == 0
 
 
@@ -317,14 +318,9 @@ def test_claim_retry_limit_and_error_filter(app, key, dialect, error_code, attem
 
     app.include_router(router)
     with TestClient(app) as client:
-        if attempts == 4:
-            response = write(client, key, path="/claim")
-            assert response.status_code == 500
-            assert response.json() == {"code": "internal_error", "params": {}, "detail": "Internal server error"}
-        else:
-            with pytest.raises(OperationalError) as caught:
-                write(client, key, path="/claim")
-            assert caught.value is error
+        response = write(client, key, path="/claim")
+        assert response.status_code == 500
+        assert response.json() == {"code": "internal_error", "params": {}, "detail": "Internal server error"}
 
     assert db.execute.call_count == attempts
     assert db.rollback.call_count == (4 if attempts == 4 else 0)

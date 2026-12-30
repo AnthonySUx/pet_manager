@@ -36,7 +36,7 @@ Success criteria (MVP used at home for 4 weeks):
 | Standards | Only industry standards or authoritative journals, cross-checked, with sources | Every value has at least two independent sources. Values without two sources are marked "design parameter" and their defaults can be changed |
 | Work split | Backend and iOS are built separately, with the API agreed first | The backend covers the API, statistics and suggestions, reports and PDFs, and the reminder plan |
 | Push | No paid Apple developer account for now | All reminders are local notifications. Data still syncs through the server. Catch-up reminders ring on every family member's phone |
-| Server | One server only | When stock\_manager is down the pet app cannot sync either. This is a known limitation, covered by the offline queue |
+| Server | One server only | Pet Manager uses its own database. Stock Manager outages affect its household imports and direct invitations |
 | Onboarding | Collect the necessary information on first use | Defaults are only used for skipped items, and everything can be changed in Settings later |
 | Feeding plan | The number of meals, their names and times are all custom. Each meal can use a fixed time or a number of hours after the previous one, mixed freely, with one-time changes | Tags attach to the meal you named, not to a clock time |
 | Day boundary | 4 a.m. by default, adjustable | Treat share, memo, daily statistics and catch-up reminders all switch at this time |
@@ -121,7 +121,7 @@ As a member of the family, I want to share one set of records with everyone, see
 - Only the household name and the members' names and colours are read, with no stock or recipes. **After that the two are completely separate**: renaming, removing members, leaving and deleting only affect the current app. Being removed from one does not affect the other.
 - If reading from stock\_manager fails, enter the personal space as usual and suggest importing later.
 - The rules for removing members, leaving and passing on permissions are the same as in stock\_manager: when the creator leaves, the right to remove members passes to whoever joined first. When the last person leaves, the household and its records are deleted. No one can be invited to a personal space, and it cannot be left.
-- Removing a member requires your own password, as in stock\_manager. The app gives the password directly to stock\_manager for checking. The pet backend only receives a confirmation that is valid for 5 minutes (see "How shared accounts work").
+- Removing a member requires your own password, as in stock\_manager. The phone sends its derived authentication key to the shared account service. Pet Manager only receives a confirmation code that is valid for 5 minutes (see "How shared accounts work").
 - Old invitations cannot be used to come back. When someone joins in any way, the invitations sent to them for that household end. When someone leaves or is removed, the unused codes they created also end. A code created by someone else works for anyone who has it, so after removing a member the app offers to review the unused codes.
 - If a name is already taken when someone joins, a number is added, such as "Lin（2）". If someone joins at the moment the last person confirms leaving, the household is not deleted and that person just leaves.
 
@@ -615,7 +615,7 @@ The censored regression in the preference model comes from Tobin 1958. Thompson 
 
 ## Data model
 
-Business tables carry space\_id and are isolated automatically the way stock\_manager's space\_scope does it. Tables with deletable records use Trashable. Times are stored in UTC. The accounts table stays in stock\_manager, and the new database only stores account\_id.
+Business tables carry space\_id and are isolated automatically the way stock\_manager's space\_scope does it. Tables with deletable records use Trashable. Times are stored in UTC. The pet database maps each local integer account ID to an account service UUID and stores its own sessions.
 
 | Table | Key fields | Notes |
 | --- | --- | --- |
@@ -670,7 +670,7 @@ Business tables carry space\_id and are isolated automatically the way stock\_ma
 
 ## Main API
 
-The style follows stock\_manager: FastAPI, `/api/...` prefix, every write accepts an Idempotency-Key, and quantity changes carry expected\_quantity. Sign-in tokens are issued by stock\_manager and checked by this service (see "Repository, accounts and work split"). Except for paths starting with /api/spaces and /api/invitations, requests carry X-Space-Id to name the current space. Non-members get 404.
+The style follows stock\_manager: FastAPI, `/api/...` prefix, every write accepts an Idempotency-Key, and quantity changes carry expected\_quantity. Pet Manager issues and verifies its own login tokens locally (see "Repository, accounts and work split"). Requests for members, settings, activity and recently deleted records carry X-Space-Id. Non-members get 404.
 
 DELETE in the table below moves records to "Recently deleted", where they can be restored. Stock that was deducted is added back.
 
@@ -683,7 +683,7 @@ DELETE in the table below moves records to "Recently deleted", where they can be
 | GET / POST / DELETE | /api/spaces/{id}/invites, /api/spaces/{id}/invites/{invite\_id} | Sent invitations; create a code or send to ticked members; withdraw |
 | POST | /api/spaces/join | Join with a code |
 | POST | /api/spaces/{id}/leave | Leave; the household is deleted when the last person leaves, after a second confirmation |
-| DELETE | /api/spaces/{id}/members/{member\_id} | Remove a member, only by the creator (or whoever took over); needs a confirmation signed by stock\_manager |
+| DELETE | /api/spaces/{id}/members/{member\_id} | Remove a member, only by the creator (or whoever took over); requires a confirmation code issued by the shared account service |
 | GET / POST | /api/invitations, /api/invitations/{id}/accept, /decline | Invitations I received; join or decline |
 | GET / PATCH | /api/members, /api/members/{id} | Members of the current space; change my own name and colour |
 | GET | /api/activity | Activity feed, paged |
@@ -818,27 +818,16 @@ Raw data can also be exported as CSV on the Reports page: choose a period, one f
 
 ### The new repository
 
-The new repository (project name pet\_manager, already created) copies these tested modules from the latest main of stock\_manager on GitHub, and they develop separately afterwards: household spaces and members (space\_services, space\_scope, members), stock batches and units (items, quantity.py, check\_expected\_quantity), idempotent retries (idempotency.py), shopping list, activity feed and recently deleted, photo upload, three languages, deployment (Dockerfile, Caddyfile, alembic); and the iOS network layer and write queue (Networking, Store+Sync). The accounts module is not copied. stock\_manager's is used directly. Bugs fixed in both have to be changed twice, with issues linked to each other.
+The new repository (project name pet\_manager, already created) copies these tested modules from the latest main of stock\_manager on GitHub, and they develop separately afterwards: household spaces and members (space\_services, space\_scope, members), stock batches and units (items, quantity.py, check\_expected\_quantity), idempotent retries (idempotency.py), shopping list, activity feed and recently deleted, photo upload, three languages, deployment (Dockerfile, Caddyfile, alembic); and the iOS network layer and write queue (Networking, Store+Sync). The apps use a shared account service and own their local sessions independently. Bugs fixed in both have to be changed twice, with issues linked to each other.
 
 CI runs both SQLite and MySQL 8.4 tests like stock\_manager. It is deployed on our own server with a separate subdomain and database.
 
 ### How shared accounts work
 
-- Sign-in, registration, password changes and email verification all use stock\_manager's existing /api/auth and /api/account. The new app's sign-in page calls them directly and gets a session token.
-- When the pet backend receives a request, it checks the same token with stock\_manager's GET /api/account and caches the result by token hash for 60 seconds. The two services do not share a database.
-- Households can be imported from stock\_manager but are stored as two copies that are not synced afterwards (see F0).
-- After an account is deleted in stock\_manager, the next check by the pet backend fails and the user is signed out. Deleting an account is different from linking households: once the account is gone, that person's membership in the pet app is cleared too.
-- GET /api/account returns the same 401 session_invalid for a deleted account, an expired session or an invalid token. The pet backend checks the private Stock Manager account-existence endpoint once a night with a separate service key. It cleans up only after two successive valid nightly answers confirm absence at least 20 hours apart. It stops without deleting anything if a batch fails, all queried accounts are missing, or more than three are missing and they exceed 20% of the queried accounts.
-- stock\_manager needs three new endpoints, and one existing endpoint is used as it is:
-
-| Method | Path (stock\_manager) | Purpose | Status |
-| --- | --- | --- | --- |
-| GET | /api/spaces | Households the user belongs to: id, kind, name, number of people. Uses the user's own token | Exists |
-| GET | /api/spaces/{id}/members | Members of this household with an account: account\_id, name, colour. Uses the user's own token, returns 404 to non-members, never returns email addresses | **New**. The existing /api/members does not return account\_id, so invitations cannot be sent to the right person |
-| POST | /api/account/confirmations | Checks the password before removing a member: the app sends the auth\_key derived from the password and the action (which member of which space to remove) and gets a signed confirmation, valid for 5 minutes and for this action only. The existing limit on password confirmations applies. The pet backend checks the signature, account and action with the service key | **New** |
-| POST | /api/internal/accounts/exists | Takes a batch of account\_id values and returns those that still exist. Uses the service key, not public | **New** |
-
-- v0.2: when both apps are under the same Apple developer team, a shared keychain can be used, so a phone signed in to stock\_manager does not need the password again in the new app.
+- Phones use the shared [account service](https://github.com/AnthonySUx/account_service) for sign-in, registration, email verification, password changes and action confirmations. Pet Manager exchanges login codes addressed to it and issues and validates its own local sessions. The three services each have a database.
+- Password changes, sign-out everywhere and deletion trigger notifications. Pet Manager also checks status every 60 seconds. Existing sessions work during an account service outage. New sign-ins wait for recovery.
+- The backend reads Stock Manager households with service credentials. Imported households remain independent copies.
+- An explicit deletion invalidates sessions immediately. Cleanup runs at 19:00 UTC after deletion was observed locally for more than 20 hours and freshly confirmed. It stops if more than three confirmations exceed 20% of local accounts. Unknown results and failures cannot authorize deletion.
 
 ### Work split
 
@@ -854,7 +843,7 @@ CI runs both SQLite and MySQL 8.4 tests like stock\_manager. It is deployed on o
 
 ### Milestones
 
-1. M0 Skeleton: new repository, copied modules, account checks, the three new stock\_manager endpoints (household members, password confirmation, whether an account exists), personal spaces and households, import and invitations, household settings, CI, subdomain deployment.
+1. M0 Skeleton: new repository, copied modules, local sessions, account service integration, read-only household imports, personal spaces and households, import and invitations, household settings, CI, subdomain deployment.
 2. M1 Records: onboarding, cats, stock (ingredients, complete food, price), opening cans and portions, feeding plan, meals, extra meals, automatic feeders, free-feeding bowls, bowl weight, treats, transitions, play, retiring toys and toy use, litter box, vomiting, water changes, litter changes, assisted water and food, outings, memo, photos and stars, vet visits; the whole health plan (plans, records and reminders), so the reminder plan endpoint and the basics of local notifications are also built here.
 3. M2 Other reminders: feeding (fixed, interval, one-time change), pickup, not recorded, portions kept long, follow-up visits, water and litter changes, reinstalling the app, urgent alerts, continued decline (local notifications).
 4. M3 Preferences and suggestions: the three analyses (which cans it likes, which ingredients it likes, whether this meal went well), which meal goes best, cooldown, retries, type summary.
@@ -867,7 +856,7 @@ After each milestone, install it on our own phones with Xcode and use it for a w
 Records contain family members' names, daily routines, the usual clinic and many photos taken at home. The principle is to collect only what is needed, share nothing by default, and be able to delete everything.
 
 - From stock\_manager, only the household name and the members' names, colours and account ids are read. Email addresses, stock and recipes are not.
-- Data is isolated by space and fully shared within a family. The pet backend never handles passwords and only checks tokens issued by stock\_manager.
+- Data is isolated by space and fully shared within a family. The pet backend never handles passwords and checks only its own local sessions.
 - Location data such as GPS is removed from photos before upload. They are stored on our own server and deleted with the record.
 - No third-party analytics or advertising SDKs. The MVP sends no data to AI services.
 - Lock screen notifications show only the cat's name and the task by default (such as "Mikan: time to pick up the bowl"). Whether medicine names are shown can be turned off in Settings.
@@ -879,7 +868,7 @@ Records contain family members' names, daily routines, the usual clinic and many
 
 ## Known limitations
 
-- One server only: when stock\_manager is down, the pet app cannot check sign-ins or sync either. The offline queue covers short outages, and records are sent once back online.
+- Service outages have independent effects. The offline queue covers Pet Manager outages, and records are sent once it returns.
 - No paid developer account: after a family member records something, reminders already scheduled on your phone may not be cancelled in time. The app has to be reinstalled with Xcode every 7 days, with a reminder on day 6.
 - Automatic feeders have some error at each serving, and the app can only use the fixed value you enter. Removing the error needs hardware that weighs the food.
 - When several cats share food and water bowls, eating and drinking cannot be assigned to each cat. Those meals do not enter preferences or trigger "not eating at all", and water is only shown for the household.

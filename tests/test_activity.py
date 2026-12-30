@@ -107,7 +107,7 @@ def test_activity_checks_membership_and_rows_in_one_query(api, migrated_database
         ("a", "invalid", 404, "space_not_found"),
         ("a", foreign, 404, "space_not_found"),
         (None, own, 401, "session_invalid"),
-        ("x", own, 503, "account_service_unavailable"),
+        ("x", own, 401, "session_invalid"),
     ]:
         error(request(api, "GET", _PATH, who=who, space=space), status, code)
 

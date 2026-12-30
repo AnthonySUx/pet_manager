@@ -127,7 +127,7 @@ def test_settings_space_isolation_and_receipts(api, migrated_database):
             ("a", other_id, 404, "space_not_found"),
             ("b", home_id, 404, "space_not_found"),
             (None, home_id, 401, "session_invalid"),
-            ("x", home_id, 503, "account_service_unavailable"),
+            ("x", home_id, 401, "session_invalid"),
         ]:
             error(request(api, method, PATH, who=who, space=space, body=body), status, code)
 

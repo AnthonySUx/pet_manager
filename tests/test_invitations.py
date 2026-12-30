@@ -1,3 +1,4 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
@@ -7,15 +8,15 @@ from uuid import uuid4
 import httpx
 import pytest
 import yaml
-from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator, FormatChecker
 from pymysql.err import OperationalError as MySQLError
 from sqlalchemy import event, inspect, update
 from sqlalchemy.exc import OperationalError
 
-from pet_manager.api import idempotency, invite_services, main, space_services
+from pet_manager.api import idempotency, invite_services, space_services
 from pet_manager.api.models import ActivityLog, Base, HouseholdSettings, Invitation, Member, Space, WriteReceipt, utcnow
-from test_spaces import CONFIRMATION_KEY, create, data, error, join, request, token
+from conftest import STOCK_KEY, subject
+from test_spaces import configured_api, create, data, error, join, request, seed_identities, token
 
 SPACES = "/api/spaces"
 IMPORT = SPACES + "/import"
@@ -38,51 +39,36 @@ class Stock:
         self.override = lambda _request: None
 
     def __call__(self, upstream):
-        who = upstream.headers["Authorization"][7:]
-        account_id = ord(who[0]) - ord("a") + 1
+        from uuid import UUID
+
+        account_id = UUID(json.loads(upstream.content)["account_id"]).int
         path = upstream.url.path
+        assert upstream.method == "POST"
+        assert path == "/api/internal/households/list"
+        assert upstream.headers["Authorization"] == "Bearer " + STOCK_KEY
+        assert "Cookie" not in upstream.headers
         self.calls.append((account_id, path))
         overridden = self.override(upstream)
         if overridden is not None:
             return overridden
-        if account_id not in STOCK_NAMES:
-            if who[0] == "x":
-                return httpx.Response(503)
-            return httpx.Response(401, json={"code": "session_invalid"})
-        if path == "/api/account":
-            return httpx.Response(200, json={"id": account_id, "display_name": "Lin" if account_id == 2 else "Account"})
-        if path == "/api/spaces":
-            return httpx.Response(200, json=[
-                self.space(space_id, members)
-                for space_id, members in self.households.items() if account_id in members
-            ] + [self.space(10, [account_id], kind="personal")])
-        source_id = int(path.split("/")[-2])
-        members = self.households.get(source_id, [])
-        if account_id not in members:
-            return httpx.Response(404)
-        return httpx.Response(200, json=[self.member(member_id) for member_id in members])
+        return httpx.Response(200, json={"households": [
+            self.space(space_id, members) for space_id, members in self.households.items() if account_id in members
+        ]})
 
     @staticmethod
-    def space(space_id, members, kind="shared"):
-        return {
-            "id": space_id, "name": f"Stock {space_id}", "kind": kind,
-            "member_id": 920, "member_count": len(members), "can_remove": False,
-        }
+    def space(space_id, members):
+        return {"id": space_id, "name": f"Stock {space_id}", "members": [Stock.member(member) for member in members]}
 
     @staticmethod
     def member(who):
-        return {"account_id": who, "name": STOCK_NAMES[who], "color": STOCK_COLOR}
+        return {"account_id": subject(who), "name": STOCK_NAMES[who], "color": STOCK_COLOR}
 
 
 @pytest.fixture
-def api(app, monkeypatch):
-    original = httpx.AsyncClient
+def api(app, migrated_database, monkeypatch):
     stock = Stock()
-    monkeypatch.setattr(main.httpx, "AsyncClient", lambda **opts: original(
-        transport=httpx.MockTransport(stock), **opts,
-    ))
-    monkeypatch.setenv("STOCK_MANAGER_CONFIRMATION_KEY", CONFIRMATION_KEY)
-    with TestClient(app, raise_server_exceptions=False) as client:
+    seed_identities(migrated_database)
+    with configured_api(app, monkeypatch, stock=stock) as client:
         client.stock = stock
         yield client
 
@@ -121,7 +107,7 @@ def open_household(api, who="a", source=22):
 
 
 def send_invites(api, space, *accounts, who="a", key=None):
-    body = {"type": "members", "account_ids": list(accounts)} if accounts else {"type": "code"}
+    body = {"type": "members", "account_ids": [subject(value) for value in accounts]} if accounts else {"type": "code"}
     return request(api, "POST", INVITES.format(space_id=space), who=who, body=body, key=key)
 
 
@@ -191,12 +177,12 @@ def test_direct_invitation_order_and_lifecycle(api, contract, migrated_database)
     path = CANDIDATES.format(space_id=home)
     response = request(api, "GET", path)
     check_response(contract, response, CANDIDATES, status=200)
-    assert [row["account_id"] for row in response.json()] == [2, 3, 4, 5, 6, 7]
+    assert [row["account_id"] for row in response.json()] == [subject(value) for value in range(2, 8)]
     assert all(row["invite_id"] is None for row in response.json())
     key = str(uuid4())
     invalid = send_invites(api, home, 3, 99, 1)
     check_response(contract, invalid, INVITES, status=422, code="invite_target_invalid")
-    assert invalid.json()["params"] == {"account_ids": [99, 1]}
+    assert invalid.json()["params"] == {"account_ids": [subject(99), subject(1)]}
     assert not data(migrated_database, Invitation)
 
     response = send_invites(api, home, 3, 2, key=key)
@@ -209,7 +195,7 @@ def test_direct_invitation_order_and_lifecycle(api, contract, migrated_database)
     assert len(data(migrated_database, ActivityLog, ActivityLog.action == "space.invite_create")) == 1
 
     upstream = request(api, "GET", path).json()
-    assert [(row["account_id"], row["invite_id"]) for row in upstream][:2] == [(2, mei["id"]), (3, rui["id"])]
+    assert [(row["account_id"], row["invite_id"]) for row in upstream][:2] == [(subject(2), mei["id"]), (subject(3), rui["id"])]
     listing = request(api, "GET", invitation_path)
     check_response(contract, listing, INVITES, status=200)
     assert listing.json() == [mei, rui]
@@ -318,7 +304,9 @@ def test_expiry_rotation_and_isolation(api, contract, migrated_database, app):
     join_key = str(uuid4())
     original = apply_code(api, consumed, who="c", key=join_key)
     assert original.status_code == 200
-    app.state.confirmation_key = b"rotated scratch key only for test runs"
+    from dataclasses import replace
+
+    app.state.account_config = replace(app.state.account_config, invite_key=b"rotated scratch key only for test runs")
     replay = apply_code(api, consumed, who="c", key=join_key)
     assert replay.json() == original.json() and replay.headers["Idempotency-Replayed"] == "true"
     error(apply_code(api, active), 422, "invite_invalid")
@@ -341,7 +329,7 @@ def test_expiry_rotation_and_isolation(api, contract, migrated_database, app):
 ])
 def test_every_invitation_route_requires_an_account(api, contract, migrated_database, method, template, body):
     path = template.format(space_id=1, invite_id=1, invitation_id=1)
-    for who, status, code in [(None, 401, "session_invalid"), ("x", 503, "account_service_unavailable")]:
+    for who, status, code in [(None, 401, "session_invalid"), ("x", 401, "session_invalid")]:
         check_response(contract, request(api, method, path, who=who, body=body), template, status=status, code=code)
     assert not data(migrated_database, Space)
     assert not data(migrated_database, WriteReceipt)
@@ -384,8 +372,8 @@ def test_validation_and_personal_or_missing_spaces(api, contract):
         (CANDIDATES, "GET", None, own, 409, "source_household_unavailable"),
         (CANDIDATES, "GET", None, home, 409, "source_household_unavailable"),
         (INVITES, "POST", {"type": "code"}, own, 409, "personal_space_locked"),
-        (INVITES, "POST", {"type": "members", "account_ids": [2]}, own, 409, "personal_space_locked"),
-        (INVITES, "POST", {"type": "members", "account_ids": [2]}, home, 409, "source_household_unavailable"),
+        (INVITES, "POST", {"type": "members", "account_ids": [subject(2)]}, own, 409, "personal_space_locked"),
+        (INVITES, "POST", {"type": "members", "account_ids": [subject(2)]}, home, 409, "source_household_unavailable"),
         (CANDIDATES, "GET", None, 999, 404, "space_not_found"),
         (INVITES, "POST", {"type": "code"}, "true", 404, "space_not_found"),
         (INVITES, "GET", None, 999, 404, "space_not_found"),
@@ -401,7 +389,7 @@ def test_validation_and_personal_or_missing_spaces(api, contract):
     check_response(contract, request(api, "POST", IMPORT, body={"source_space_ids": [22], "timezone": "utc"}),
                    IMPORT, status=422, code="timezone_invalid")
     for body in [{}, {"type": "code", "account_ids": [2]}, {"type": "members", "account_ids": [True]},
-                 {"type": "members", "account_ids": [2, 2]}, {"type": "members", "account_ids": []}]:
+                 {"type": "members", "account_ids": [subject(2), subject(2)]}, {"type": "members", "account_ids": []}]:
         response = request(api, "POST", INVITES.format(space_id=home), body=body)
         check_response(contract, response, INVITES, status=422, code="validation_error")
     check_response(contract, request(api, "POST", JOIN, body={"code": 34}), JOIN, status=422, code="validation_error")
@@ -418,8 +406,6 @@ def test_upstream_failure_never_writes_or_leaks(api, contract, migrated_database
     secret = "a" * 43
 
     def bad_response(upstream):
-        if upstream.url.path != "/api/spaces/22/members":
-            return None
         if fault == "connect":
             raise httpx.ConnectError(secret, request=upstream)
         if fault == "timeout":
@@ -431,21 +417,17 @@ def test_upstream_failure_never_writes_or_leaks(api, contract, migrated_database
         if fault == "json":
             return httpx.Response(200, text=secret)
         if fault == "missing":
-            return httpx.Response(200, json=[{"account_id": 1, "name": secret}])
+            return httpx.Response(200, json={"households": [{"id": 1, "name": secret}]})
         if fault == "bool":
-            return httpx.Response(200, json=[{"account_id": True, "name": "Lin", "color": STOCK_COLOR}])
+            return httpx.Response(200, json={"households": [{"id": 1, "name": "Home", "members": [{"account_id": True, "name": "Lin", "color": STOCK_COLOR}]}]})
         if fault == "current_missing":
-            return httpx.Response(200, json=[Stock.member(2)])
-        return httpx.Response(200, json=[{"account_id": 1, "name": "Lin", "color": secret}])
+            return httpx.Response(200, json={"households": [Stock.space(22, [2])]})
+        return httpx.Response(200, json={"households": [{"id": 1, "name": "Home", "members": [{"account_id": subject(1), "name": "Lin", "color": secret}]}]})
 
     api.stock.override = bad_response
     response = request(api, "POST", IMPORT, body=body)
-    if fault == "401":
-        check_response(contract, response, IMPORT, status=401, code="session_invalid")
-        assert request(api, "GET", SPACES).status_code == 200
-        assert api.stock.calls.count((1, "/api/account")) == 2
-    else:
-        check_response(contract, response, IMPORT, status=503, code="account_service_unavailable")
+    check_response(contract, response, IMPORT, status=503, code="stock_manager_unavailable")
+    assert request(api, "GET", SPACES).status_code == 200
     assert secret not in response.text and secret not in caplog.text
     assert [row.kind for row in data(migrated_database, Space)] == ["personal"]
     assert len(data(migrated_database, Member)) == 1
@@ -454,10 +436,10 @@ def test_upstream_failure_never_writes_or_leaks(api, contract, migrated_database
 
 
 def test_first_import_upstream_outage_commits_only_personal_then_same_key_works(api, migrated_database):
-    api.stock.override = lambda upstream: httpx.Response(500) if upstream.url.path == "/api/spaces" else None
+    api.stock.override = lambda _: httpx.Response(500)
     key = str(uuid4())
     body = {"source_space_ids": [22]}
-    error(request(api, "POST", IMPORT, body=body, key=key), 503, "account_service_unavailable")
+    error(request(api, "POST", IMPORT, body=body, key=key), 503, "stock_manager_unavailable")
     personal, = data(migrated_database, Space)
     member, = data(migrated_database, Member)
     settings, = data(migrated_database, HouseholdSettings)
@@ -481,9 +463,7 @@ def test_disappeared_stock_household_and_no_remote_transaction(api, migrated_dat
 
     def observe(upstream):
         assert not checkouts
-        if upstream.url.path == "/api/spaces/22/members":
-            return httpx.Response(404)
-        return None
+        return httpx.Response(200, json={"households": [Stock.space(11, [1, 2, 3])]})
 
     event.listen(migrated_database, "checkout", checked_out)
     event.listen(migrated_database, "checkin", checked_in)
@@ -557,20 +537,22 @@ def _race(api, monkeypatch, calls):
     connections = set()
     seen = set()
     mutex = Lock()
-    claim = idempotency._claim
+    lock_account = idempotency.lock_authenticated
 
-    def simultaneous(http_request, body, db):
-        marker = http_request.headers["Idempotency-Key"]
+    def simultaneous(db):
+        marker = id(db)
         with mutex:
             first_attempt = marker not in seen
             if first_attempt:
                 seen.add(marker)
-                connections.add(id(db.connection().connection.driver_connection))
+                raw = db.connection().connection.driver_connection
+                connections.add(id(raw))
         if first_attempt:
             barrier.wait()
-        return claim(http_request, body, db)
+            db.rollback()
+        return lock_account(db)
 
-    monkeypatch.setattr(idempotency, "_claim", simultaneous)
+    monkeypatch.setattr(idempotency, "lock_authenticated", simultaneous)
 
     def execute(call):
         who, method, path, body = call
@@ -756,19 +738,14 @@ def test_invite_code_collision_keeps_transaction_usable(api, migrated_database, 
     assert len(data(migrated_database, Invitation)) == 2
 
 
-def test_upstream_unauthorized_takes_priority_over_other_source_errors(api, contract):
-    def response(upstream):
-        if upstream.url.path == "/api/spaces/11/members":
-            return httpx.Response(503)
-        if upstream.url.path == "/api/spaces/22/members":
-            return httpx.Response(401, json={"code": "session_invalid"})
-        return None
-
-    api.stock.override = response
+def test_stock_rejected_key_does_not_invalidate_local_session(api, contract, migrated_database):
+    assert request(api, "GET", SPACES).status_code == 200
+    api.stock.override = lambda _: httpx.Response(401, json={"code": "service_key_invalid"})
     check_response(contract, request(api, "POST", IMPORT, body={"source_space_ids": [11, 22]}), IMPORT,
-                   status=401, code="session_invalid")
-
-
+                   status=503, code="stock_manager_unavailable")
+    local = request(api, "GET", SPACES)
+    assert local.status_code == 200 and [row["kind"] for row in local.json()] == ["personal"]
+    assert not data(migrated_database, WriteReceipt)
 def test_accept_reports_existing_member_without_consuming_invitation(api, contract, migrated_database):
     home = open_household(api)["id"]
     invite, = send_invites(api, home, 2).json()["invites"]
@@ -777,3 +754,67 @@ def test_accept_reports_existing_member_without_consuming_invitation(api, contra
     response = request(api, "POST", ACCEPT.format(invitation_id=invite["id"]), who="b")
     check_response(contract, response, ACCEPT, status=409, code="already_member")
     assert data(migrated_database, Invitation, Invitation.id == invite["id"])
+
+
+def test_candidate_lookup_is_read_only_and_direct_invite_creates_placeholder(api, migrated_database):
+    from sqlalchemy import delete
+
+    from pet_manager.api.models import Account, AccountSession
+
+    home = open_household(api)["id"]
+    with migrated_database.begin() as connection:
+        connection.execute(delete(Account).where(Account.id == 7))
+        old = utcnow() - timedelta(hours=2)
+        connection.execute(update(AccountSession).where(AccountSession.account_id == 1).values(last_used_at=old))
+
+    candidates = request(api, "GET", CANDIDATES.format(space_id=home))
+    assert candidates.status_code == 200
+    assert subject(7) in {row["account_id"] for row in candidates.json()}
+    assert not data(migrated_database, Account, Account.subject == subject(7))
+    assert data(migrated_database, AccountSession, AccountSession.account_id == 1)[0].last_used_at == old
+
+    invitation, = send_invites(api, home, 7).json()["invites"]
+    placeholder, = data(migrated_database, Account, Account.subject == subject(7))
+    assert placeholder.display_name is None and placeholder.ui_locale is None
+    assert placeholder.state == "active" and placeholder.session_version == 1
+    assert not data(migrated_database, Space, Space.personal_owner_id == placeholder.id)
+    assert request(api, "GET", INCOMING, who="g").json()[0]["id"] == invitation["id"]
+    assert len(data(migrated_database, Space, Space.personal_owner_id == placeholder.id)) == 1
+    assert request(api, "POST", ACCEPT.format(invitation_id=invitation["id"]), who="g").status_code == 200
+
+
+def test_deleted_account_is_not_an_invitation_candidate(api, migrated_database):
+    from pet_manager.api.models import Account
+
+    home = open_household(api)["id"]
+    with migrated_database.begin() as connection:
+        connection.execute(update(Account).where(Account.id == 2).values(state="deleted"))
+    response = request(api, "GET", CANDIDATES.format(space_id=home))
+    assert subject(2) not in {row["account_id"] for row in response.json()}
+    denied = send_invites(api, home, 2, 3)
+    error(denied, 422, "invite_target_invalid")
+    assert denied.json()["params"]["account_ids"] == [subject(2)]
+    assert not data(migrated_database, Invitation)
+
+
+def test_direct_invitation_normalizes_subjects_before_duplicates_and_output(api, contract, monkeypatch):
+    member = 0xABCD
+    monkeypatch.setitem(STOCK_NAMES, member, "Casey")
+    api.stock.households[22].append(member)
+    home = open_household(api)["id"]
+    path = INVITES.format(space_id=home)
+    canonical = subject(member)
+    uppercase = canonical.upper()
+    assert uppercase != canonical
+
+    repeated = request(api, "POST", path, body={"type": "members", "account_ids": [uppercase, canonical]})
+    check_response(contract, repeated, INVITES, status=422, code="validation_error")
+
+    missing = subject(0xFEDC)
+    invalid = request(api, "POST", path, body={"type": "members", "account_ids": [missing.upper()]})
+    check_response(contract, invalid, INVITES, status=422, code="invite_target_invalid")
+    assert invalid.json()["params"]["account_ids"] == [missing]
+
+    invited = request(api, "POST", path, body={"type": "members", "account_ids": [uppercase]})
+    check_response(contract, invited, INVITES, status=201)
+    assert invited.json()["invites"][0]["account_id"] == canonical

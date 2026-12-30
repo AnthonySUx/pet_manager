@@ -2,6 +2,8 @@
 
 import logging
 from http import HTTPStatus
+from pathlib import Path
+from traceback import walk_tb
 
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
@@ -47,6 +49,14 @@ async def request_validation_error_handler(_request: Request, exc: RequestValida
     return _error_response(422, "validation_error", {"errors": errors}, "Invalid request")
 
 
+def sanitized_stack(exc: BaseException) -> str:
+    # Formatting the exception or extracting source lines can disclose request data.
+    return "".join(
+        f"\n  {Path(frame.f_code.co_filename).name}:{line} in {frame.f_code.co_name}"
+        for frame, line in walk_tb(exc.__traceback__)
+    )
+
+
 async def unexpected_error_handler(request: Request, exc: Exception):
-    logger.error("Unexpected error while handling %s", request.method, exc_info=exc)
+    logger.error("Unexpected %s while handling %s%s", type(exc).__name__, request.method, sanitized_stack(exc))
     return _error_response(500, "internal_error", {}, "Internal server error")
